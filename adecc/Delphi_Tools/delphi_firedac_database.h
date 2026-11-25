@@ -43,6 +43,9 @@
 
 
 #include <string>
+#include <string_view>
+#include <concepts>
+#include <stdexcept>
 #include <sstream>
 #include <memory>
 #include <tuple>
@@ -610,8 +613,34 @@ public:
             return std::nullopt;
 			}
          else {
-		    Variant const& v = fld->Value;
-		    return adecc::ConvertToOpt<ty>(v); // nutzt Konvertierungsschicht
+            if constexpr (std::same_as<ty, adecc::uuid> ||
+                          std::same_as<ty, std::string> ||
+                          std::same_as<ty, std::wstring>) {
+               if (fld->DataType == Data::Db::ftGuid ||
+                   std::same_as<ty, adecc::uuid>) {
+                  try {
+                     std::string const strValue = adecc::ConvertTo<std::string>(System::UnicodeString{fld->AsString});
+                     std::string_view svValue{strValue};
+                     if (svValue.size() == 38 && svValue.front() == '{' && svValue.back() == '}')
+                        svValue = svValue.substr(1, 36);
+                     adecc::uuid const aValue{svValue};
+                     return std::optional<ty>{adecc::ConvertTo<ty>(aValue)};
+                     }
+                  catch (Exception const& ex) {
+                     return std::unexpected(error_ty{{}, "error for read FireDAC UUID", ConvertTo<std::string>(ex.Message)});
+                     }
+                  catch (std::exception const& ex) {
+                     return std::unexpected(error_ty{{}, "error for read FireDAC UUID", ex.what()});
+                     }
+                  }
+               }
+            if constexpr (!std::same_as<ty, adecc::uuid>) {
+               Variant const& v = fld->Value;
+               return adecc::ConvertToOpt<ty>(v);
+               }
+            else {
+               return std::unexpected(error_ty{{}, "error for read FireDAC UUID", "Unsupported field"});
+               }
             }
 		 }
 	  }
@@ -673,7 +702,10 @@ private:
    static TFieldType FireDacFieldType_() {
       using clean_ty = std::remove_cvref_t<ty>;
 
-      if constexpr (std::is_same_v<clean_ty, std::string> || std::is_same_v<clean_ty, std::string_view> ||
+      if constexpr (std::same_as<clean_ty, adecc::uuid>) {
+         return Data::Db::ftGuid;
+         }
+      else if constexpr (std::is_same_v<clean_ty, std::string> || std::is_same_v<clean_ty, std::string_view> ||
                     std::is_same_v<clean_ty, char const*> || std::is_same_v<clean_ty, wchar_t const*>) {
          return Data::Db::ftWideString;
          }
@@ -930,6 +962,14 @@ private:
       void operator()(std::string const& s) const {
          prm->DataType = Data::Db::ftWideString;
          prm->Value = adecc::Convert<std::string, System::Variant>::apply(s);
+         prm->Bound = true;
+         }
+
+      // UUID uses the FireDAC GUID field type, not an untyped string parameter.
+      void operator()(adecc::uuid const& aValue) const {
+         prm->DataType = Data::Db::ftGuid;
+         std::string const strValue = "{" + aValue.toString() + "}";
+         prm->Value = adecc::Convert<std::string, System::Variant>::apply(strValue);
          prm->Bound = true;
          }
 

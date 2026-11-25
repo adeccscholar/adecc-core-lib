@@ -1428,6 +1428,11 @@ namespace adecc::db::postgres {
             }
 
 
+         void operator()(adecc::uuid const& aValue) const {
+            pParams->append(aValue.toString());
+            }
+
+
          void operator()(std::wstring_view const svValue) const {
             pParams->append(detail::WideToUtf8(svValue));
             }
@@ -1565,6 +1570,9 @@ namespace adecc::db::postgres {
             auto vecBytes = aField.template as<pqxx::bytes>();
             return adecc::Blob{ std::move(vecBytes) };
             }
+         else if constexpr (std::same_as<clean_ty, adecc::uuid>) {
+            return adecc::uuid{ aField.view() };
+            }
          else if constexpr (std::same_as<clean_ty, std::string>) {
             return std::string{ aField.view() };
             }
@@ -1643,8 +1651,8 @@ namespace adecc::db::postgres {
             if constexpr (adecc::is_optional_v<clean_elem_ty>) {
                using value_ty = adecc::optional_value_type_t<clean_elem_ty>;
 
-               if constexpr (std::integral<value_ty> &&
-                             !std::same_as<value_ty, bool>) {
+               if constexpr ((std::integral<value_ty> &&
+                             !std::same_as<value_ty, bool>) || std::same_as<value_ty, adecc::uuid>) {
                   value_ty const aValue = ConvertField_<value_ty>(aField);
                   return std::optional<db_value>{ db_value{ aValue } };
                   }
@@ -1652,12 +1660,12 @@ namespace adecc::db::postgres {
                   return std::unexpected(error_ty{
                      {},
                      "error for read PostgreSQL output identity",
-                     "db_output_param_role::identity requires an integral adecc result type"
+                     "db_output_param_role::identity requires an integral or UUID adecc result type"
                      });
                   }
                }
-            else if constexpr (std::integral<clean_elem_ty> &&
-                               !std::same_as<clean_elem_ty, bool>) {
+            else if constexpr ((std::integral<clean_elem_ty> &&
+                               !std::same_as<clean_elem_ty, bool>) || std::same_as<clean_elem_ty, adecc::uuid>) {
                clean_elem_ty const aValue = ConvertField_<clean_elem_ty>(aField);
                return std::optional<db_value>{ db_value{ aValue } };
                }
@@ -1665,7 +1673,7 @@ namespace adecc::db::postgres {
                return std::unexpected(error_ty{
                   {},
                   "error for read PostgreSQL output identity",
-                  "db_output_param_role::identity requires an integral adecc result type"
+                  "db_output_param_role::identity requires an integral or UUID adecc result type"
                   });
                }
             }

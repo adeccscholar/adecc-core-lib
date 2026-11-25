@@ -46,6 +46,7 @@ license from adecc Systemhaus GmbH.
 
 #include "convert_core.h"
 #include "convert_fixed.h"
+#include "convert_uuid.h"
 
 #include <string>
 #include <string_view>
@@ -75,7 +76,7 @@ using defined_values_types = defined_type_list<std::string, std::wstring,
                                                int, long long, bool,
                                                unsigned int, unsigned long long,
                                                date_ty, timestamp_ty, time_ty,
-											   Blob>;
+											   Blob, uuid>;
 
 using defined_param_types  = defined_type_list<std::string_view, char const*, std::string,
                                                std::wstring_view, wchar_t const*, std::wstring,
@@ -83,7 +84,7 @@ using defined_param_types  = defined_type_list<std::string_view, char const*, st
                                                int, long long, bool,
                                                unsigned int, unsigned long long,
                                                date_ty, timestamp_ty, time_ty,
-											   Blob>;
+											   Blob, uuid>;
 
 using db_value   = typename defined_values_types::type_variant;
 using db_param   = typename defined_param_types::param_type_variant;

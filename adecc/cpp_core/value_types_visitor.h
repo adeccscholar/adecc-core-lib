@@ -136,6 +136,10 @@ public:
       return { aValue.Size() != 0 ? "[Blob Data]" : "", "Blob" };
    }
 
+   return_ty operator()(adecc::uuid const& aValue) const {
+      return { aValue.toString(), "uuid" };
+   }
+
    // Numbers and bool.
    return_ty operator()(double const v) const {
       return { adecc::ConvertTo<std::string>(v), "double" };

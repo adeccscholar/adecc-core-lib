@@ -1994,6 +1994,7 @@ namespace adecc::db::mssql {
                std::same_as<clean_ty, std::wstring_view> ||
                std::same_as<clean_ty, wchar_t const*>;
             constexpr bool boBinary = std::same_as<clean_ty, adecc::Blob>;
+            constexpr bool boUuid = std::same_as<clean_ty, adecc::uuid>;
 
             aStorage.aValue = std::monostate{};
             aStorage.iIndicator = SQL_NULL_DATA;
@@ -2004,7 +2005,7 @@ namespace adecc::db::mssql {
                boBinary ? SQL_C_BINARY : (boWide ? SQL_C_WCHAR : SQL_C_CHAR),
                aDescriptor.iSqlType != SQL_UNKNOWN_TYPE
                   ? aDescriptor.iSqlType
-                  : (boBinary ? SQL_LONGVARBINARY : (boWide ? SQL_WVARCHAR : SQL_VARCHAR)),
+                  : (boUuid ? SQL_GUID : (boBinary ? SQL_LONGVARBINARY : (boWide ? SQL_WVARCHAR : SQL_VARCHAR))),
                std::max<SQLULEN>(1, aDescriptor.uPrecision),
                aDescriptor.iScale,
                nullptr,
@@ -2140,6 +2141,19 @@ namespace adecc::db::mssql {
             );
          }
 
+
+      framework_result_ty BindValue_(SQLUSMALLINT const uPosition,
+                                     adecc::uuid const& aValue,
+                                     bound_value& aStorage,
+                                     detail::parameter_descriptor const& aDescriptor) {
+         aStorage.aValue = aValue.toString();
+         detail::parameter_descriptor aUuidDescriptor{ aDescriptor };
+         if (aUuidDescriptor.iSqlType == SQL_UNKNOWN_TYPE) {
+            aUuidDescriptor.iSqlType = SQL_GUID;
+            aUuidDescriptor.uPrecision = adecc::uuid::string_size;
+            }
+         return BindString_(uPosition, aStorage, aUuidDescriptor);
+         }
 
       framework_result_ty BindString_(SQLUSMALLINT const uPosition,
                                       bound_value& aStorage,
@@ -2528,6 +2542,12 @@ namespace adecc::db::mssql {
 
          if constexpr (std::same_as<clean_ty, adecc::Blob>) {
             return ReadBlob_(uColumn);
+            }
+         else if constexpr (std::same_as<clean_ty, adecc::uuid>) {
+            auto aResult = ReadString_(uColumn);
+            if (!aResult) return std::unexpected(aResult.error());
+            if (!*aResult) return std::optional<adecc::uuid>{};
+            return std::optional<adecc::uuid>{ adecc::uuid{ **aResult } };
             }
          else if constexpr (std::same_as<clean_ty, std::string>) {
             return ReadString_(uColumn);
