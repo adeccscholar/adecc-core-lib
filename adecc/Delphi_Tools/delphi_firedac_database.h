@@ -8,6 +8,7 @@
 
 #include "tools.h"
 #include "database_definitions.h"
+#include <adecc/cpp_core/uuid_output_sql.h>
 #include "database_exception.h"
 
 #include "delphi_convert.h"
@@ -529,6 +530,39 @@ public:
                                                        sizeof...(Args)) });
          }
 
+      bool boUuidIdentity{};
+      std::size_t uIdentityCount{};
+      std::string strUuidColumn;
+      for (std::size_t uIndex{}; uIndex < vecOutputParameters.size(); ++uIndex) {
+         auto const& [strName, aRole] = vecOutputParameters[uIndex];
+         if (aRole != db_output_param_role::identity) continue;
+         ++uIdentityCount;
+         if (adecc::db::detail::IsUuidIdentity<std::tuple<Args...>>(
+                uIndex, std::index_sequence_for<Args...>{})) {
+            boUuidIdentity = true;
+            strUuidColumn = strName;
+            }
+         }
+      if (uIdentityCount > 1)
+         return std::unexpected(error_ty{{}, "error for prepare FireDAC output", "More than one identity"});
+      try {
+         upQry->Close();
+         if (boUuidIdentity) {
+            auto aSet = SetSql(adecc::db::detail::SqlServerUuidOutput(strOutputSql, strUuidColumn));
+            if (!aSet) return std::unexpected(aSet.error());
+            }
+         else {
+            auto aSet = SetSql(strOutputSql);
+            if (!aSet) return std::unexpected(aSet.error());
+            }
+         }
+      catch (Exception const& ex) {
+         return std::unexpected(error_ty{{}, "error for prepare FireDAC output", ConvertTo<std::string>(ex.Message)});
+         }
+      catch (std::exception const& ex) {
+         return std::unexpected(error_ty{{}, "error for prepare FireDAC output", ex.what()});
+         }
+
       auto optParams = MakeOutputParams_(tupValues);
       if (!optParams) [[unlikely]] {
          auto const& [info, msg, details] = optParams.error();
@@ -545,6 +579,25 @@ public:
          }
 
       try {
+         if (boUuidIdentity) {
+            upQry->Open();
+            if (upQry->Eof || upQry->Fields->Count != 1) {
+               upQry->Close();
+               return std::unexpected(error_ty{{}, "error for read FireDAC UUID output", "Expected one returned row and column"});
+               }
+            auto aId = GetField<adecc::uuid>("__adecc_identity");
+            if (!aId || !*aId) {
+               upQry->Close();
+               if (!aId) return std::unexpected(aId.error());
+               return std::unexpected(error_ty{{}, "error for read FireDAC UUID output", "OUTPUT returned NULL"});
+               }
+            upQry->Next();
+            bool const boExtra = !upQry->Eof;
+            upQry->Close();
+            if (boExtra)
+               return std::unexpected(error_ty{{}, "error for read FireDAC UUID output", "Expected exactly one returned row"});
+            return framework_output_result{1, db_value{**aId}};
+            }
          upQry->ExecSQL();
          return framework_output_result {
             static_cast<std::int64_t>(upQry->RowsAffected),

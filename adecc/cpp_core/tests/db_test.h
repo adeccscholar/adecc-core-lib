@@ -43,6 +43,7 @@ license from adecc Systemhaus GmbH.
 #include "system_data_persistent.h"
 #include "database_test_dialects.h"
 #include "db_blob_test.h"
+#include "db_uuid_test.h"
 
 #include <algorithm>
 #include <numeric>
@@ -481,6 +482,7 @@ std::string RunOutputTests(app_db& db,
 
    if (aDialect != adecc::test::database_dialect::sqlite) {
       adecc::test::RunBlobTests(db, os, aDialect);
+      adecc::test::RunUuidTests(db, os, aDialect);
    }
 
    std::println(os, "");

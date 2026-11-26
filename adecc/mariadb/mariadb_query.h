@@ -4,6 +4,7 @@
 /** \file mariadb_query.h \brief Typed MariaDB Connector/C query backend. */
 #include "mariadb_database.h"
 #include "mariadb_sql.h"
+#include <adecc/cpp_core/uuid_output_sql.h>
 #include <mysql.h>
 #include <algorithm>
 #include <chrono>
@@ -617,7 +618,33 @@ public:
       [&]<std::size_t... I>(std::index_sequence<I...>){
          (add.template operator()<I>(),...);
       }(std::index_sequence_for<Args...>{});
-      if(auto r=Run(outputPlan_,params);!r)return std::unexpected(r.error());
+      bool const boUuidIdentity = identity_ &&
+         adecc::db::detail::IsUuidIdentity<std::tuple<Args...>>(
+            *identity_, std::index_sequence_for<Args...>{});
+      auto aExecutionPlan = outputPlan_;
+      if(boUuidIdentity) {
+         try {
+            aExecutionPlan.sql = adecc::db::detail::MariaUuidOutput(
+               outputPlan_.sql, std::get<0>(output_[*identity_]));
+            }
+         catch(std::exception const& ex) {
+            return std::unexpected(Err("MariaDB UUID output",ex.what()));
+            }
+         }
+      if(auto r=Run(aExecutionPlan,params);!r)return std::unexpected(r.error());
+      if(boUuidIdentity) {
+         auto aFirst = First();
+         if(!aFirst) return std::unexpected(aFirst.error());
+         if(!*aFirst || columns_.size()!=1)
+            return std::unexpected(Err("MariaDB UUID output","Expected one returned row and column"));
+         auto aId = GetField<adecc::uuid>("__adecc_identity");
+         if(!aId) return std::unexpected(aId.error());
+         if(!*aId) return std::unexpected(Err("MariaDB UUID output","RETURNING returned NULL"));
+         auto aNext = Fetch();
+         if(!aNext) return std::unexpected(aNext.error());
+         if(*aNext) return std::unexpected(Err("MariaDB UUID output","Expected exactly one returned row"));
+         return framework_output_result{1,adecc::db_value{**aId}};
+         }
       try{
          std::optional<adecc::db_value> id;
          if(identity_){

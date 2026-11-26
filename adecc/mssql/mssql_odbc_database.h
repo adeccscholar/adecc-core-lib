@@ -1,6 +1,7 @@
 #pragma once
 
 #include "database_definitions.h"
+#include <adecc/cpp_core/uuid_output_sql.h>
 #include "database_exception.h"
 #include "convert_core.h"
 #include "convert_fixed.h"
@@ -1440,7 +1441,22 @@ namespace adecc::db::mssql {
             return std::unexpected(aBuild.error());
             }
 
-         auto aExecute = ExecutePrepared_(aOutputPlan, vecParams, false);
+         bool const boUuidIdentity = optIdentityIndex &&
+            adecc::db::detail::IsUuidIdentity<std::tuple<Args...>>(
+               *optIdentityIndex, std::index_sequence_for<Args...>{});
+         auto aExecutionPlan = aOutputPlan;
+         if (boUuidIdentity) {
+            try {
+               auto aPlan = detail::BuildParameterPlan(adecc::db::detail::SqlServerUuidOutput(
+                  strOutputSql, std::get<0>(vecOutputParameters[*optIdentityIndex])));
+               if (!aPlan) return std::unexpected(aPlan.error());
+               aExecutionPlan = std::move(*aPlan);
+               }
+            catch (std::exception const& ex) {
+               return std::unexpected(error_ty{{}, "error for prepare SQL Server UUID output", ex.what()});
+               }
+            }
+         auto aExecute = ExecutePrepared_(aExecutionPlan, vecParams, false);
          if (!aExecute) {
             return std::unexpected(aExecute.error());
             }
@@ -1528,6 +1544,24 @@ namespace adecc::db::mssql {
                          true
                       ); !aCheck) {
                      return std::unexpected(aCheck.error());
+                     }
+
+                  if (boUuidIdentity) {
+                     auto aText = ReadString_(1);
+                     if (!aText) return std::unexpected(aText.error());
+                     if (!*aText)
+                        return std::unexpected(error_ty{{}, "error for read SQL Server UUID output", "OUTPUT returned NULL"});
+                     try {
+                        optIdentity = db_value{adecc::uuid{**aText}};
+                        }
+                     catch (std::exception const& ex) {
+                        return std::unexpected(error_ty{{}, "error for read SQL Server UUID output", ex.what()});
+                        }
+                     iResult = SQLFetch(hStatement);
+                     if (iResult != SQL_NO_DATA)
+                        return std::unexpected(error_ty{{}, "error for read SQL Server UUID output", "Expected exactly one returned row"});
+                     iRows = 1;
+                     break;
                      }
 
                   std::int64_t iIdentity{};
