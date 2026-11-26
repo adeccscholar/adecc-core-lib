@@ -1,9 +1,9 @@
 #pragma once
 
-#include "delphi_concepts.h"
-#include "delphi_convert.h"
-#include "delphi_UI_core.h"
-#include "stream_redirect.h"
+#include <adecc\Delphi_Tools\delphi_concepts.h>
+#include <adecc\Delphi_Tools\delphi_convert.h>
+#include <adecc\Delphi_Tools\delphi_UI_core.h>
+#include <adecc\cpp_core\stream_redirect.h>
 
 #include <System.Rtti.hpp>
 #include <System.TypInfo.hpp>

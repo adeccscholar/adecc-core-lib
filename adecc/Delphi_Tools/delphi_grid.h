@@ -1,11 +1,11 @@
 #pragma once
 
-#include "grid_wrapper.h"
-#include "stream_tools.h"
-#include "convert_core.h"
-#include "delphi_convert.h"
+#include <adecc\cpp_core\grid_wrapper.h>
+#include <adecc\cpp_core\stream_tools.h>
+#include <adecc\cpp_core\convert_core.h>
+#include <adecc\Delphi_Tools\delphi_convert.h>
 
-#include "delphi_waitcursor.h"
+#include <adecc\Delphi_Tools\delphi_waitcursor.h>
 
 #include <algorithm>
 #include <cmath>

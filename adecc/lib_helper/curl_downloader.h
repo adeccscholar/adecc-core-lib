@@ -133,6 +133,45 @@
 
 		  }
 
+
+	   template<typename value_ty>
+	   void SetOption(CURLoption const eOption, value_ty aValue) {
+		  CURLcode const eResult = curl_easy_setopt(aCurl.get(), eOption, aValue);
+
+		  if (eResult != CURLE_OK) {
+			 throw std::runtime_error { std::format("curl_easy_setopt({}) failed: {}",
+								   static_cast<long>(eOption), curl_easy_strerror(eResult)) };
+			 }
+		  }
+
+	   using CurlError_ty = std::unique_ptr<std::array<char, CURL_ERROR_SIZE>>;
+	   [[nodiscard]] CurlError_ty ConfigureRequest(std::string_view const svUrl) {
+
+		  if (svUrl.empty()) {
+			 throw std::invalid_argument{"URL must not be empty"};
+			 }
+
+		  auto upErrorBuffer = std::make_unique<std::array<char, CURL_ERROR_SIZE>>();
+
+		  std::string const strUrl{svUrl};
+		  curl_easy_reset(aCurl.get());
+
+		  SetOption(CURLOPT_ERRORBUFFER,    upErrorBuffer->data());
+		  SetOption(CURLOPT_URL,            strUrl.c_str());
+		  SetOption(CURLOPT_FOLLOWLOCATION,  1L);
+		  SetOption(CURLOPT_MAXREDIRS,       5L);
+		  SetOption(CURLOPT_NOSIGNAL,        1L);
+		  SetOption(CURLOPT_CONNECTTIMEOUT, 30L);
+		  SetOption(CURLOPT_SSL_VERIFYPEER,  1L);
+		  SetOption(CURLOPT_SSL_VERIFYHOST,  2L);
+		  #if defined(_WIN32)
+			 SetOption(CURLOPT_SSL_OPTIONS, CURLSSLOPT_NATIVE_CA);
+		  #endif
+
+		  return upErrorBuffer;
+		  }
+
+
 	   void DownloadFileImpl(std::string_view svUrl, std::filesystem::path const& aPath,
 							 ProgressCallback const* pProgress) {
 
@@ -154,39 +193,32 @@
 		  aContext.aFile.exceptions(std::ios::badbit | std::ios::failbit);
 		  aContext.pProgress = pProgress;
 
-		  std::array<char, CURL_ERROR_SIZE> aErrorBuffer {};
-		  std::string const strUrl = { svUrl.data(), svUrl.size() };
+		  std::array<char, CURL_ERROR_SIZE> aErrorBuffer {};   // !
+		  std::string const strUrl = { svUrl.data(), svUrl.size() };   // !
 
-		  curl_easy_reset(aCurl.get());
+		  curl_easy_reset(aCurl.get());  // !
 
-		  auto SetOption = [this](CURLoption opt, auto aValue) {
-			 if(CURLcode ret = curl_easy_setopt(aCurl.get(), opt, aValue); ret != CURLE_OK) {
-				throw std::runtime_error { std::format("curl_easy_setopt({}) failed: {}.",
-										   static_cast<long>(opt), curl_easy_strerror(ret)) };
-				}
-			 };
-
-		  SetOption(CURLOPT_ERRORBUFFER, aErrorBuffer.data());
+		  SetOption(CURLOPT_ERRORBUFFER, aErrorBuffer.data());  // !
 
 		  // we were here ;-)
 
-		  SetOption(CURLOPT_URL,                 strUrl.c_str());
+		  SetOption(CURLOPT_URL,                 strUrl.c_str());   // !
 		  SetOption(CURLOPT_PROTOCOLS_STR,       "http,https");
 		  SetOption(CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
 		  SetOption(CURLOPT_WRITEFUNCTION,       &CurlDownloader::WriteCallback);
 		  SetOption(CURLOPT_WRITEDATA,           &aContext);
 		  SetOption(CURLOPT_FOLLOWLOCATION,      1L);
-		  SetOption(CURLOPT_MAXREDIRS,           5L);
+		  SetOption(CURLOPT_MAXREDIRS,           5L);     // !
 		  SetOption(CURLOPT_FAILONERROR,         1L);
-		  SetOption(CURLOPT_CONNECTTIMEOUT,     30L);
+		  SetOption(CURLOPT_CONNECTTIMEOUT,     30L);     // !
 		  SetOption(CURLOPT_TIMEOUT,             0L);
 		  SetOption(CURLOPT_LOW_SPEED_LIMIT,     1L);
 		  SetOption(CURLOPT_LOW_SPEED_TIME,    120L);
-		  SetOption(CURLOPT_NOSIGNAL,            1L);
-		  SetOption(CURLOPT_SSL_VERIFYPEER,      1L);
-		  SetOption(CURLOPT_SSL_VERIFYHOST,      2L);
+		  SetOption(CURLOPT_NOSIGNAL,            1L);     // !
+		  SetOption(CURLOPT_SSL_VERIFYPEER,      1L);     // !
+		  SetOption(CURLOPT_SSL_VERIFYHOST,      2L);     // !
 
-          #if defined(_WIN32)
+		  #if defined(_WIN32)
 			 SetOption(CURLOPT_SSL_OPTIONS, CURLSSLOPT_NATIVE_CA);
 		  #endif
 
@@ -236,6 +268,35 @@
 		  aTmpFile.Release();
 		  }
 
+
+	   // Phase 2
+
+       struct StringTransferContext {
+		  std::string        strResponse;
+		  std::exception_ptr aCallbackError;
+		  };
+
+	   static std::size_t WriteStringCallback(char* pData, std::size_t uSize,
+											  std::size_t uCount, void* pUser) noexcept {
+		  StringTransferContext& aContext = *static_cast<StringTransferContext*>(pUser);
+
+		  try {
+			 if (uSize != 0 && uCount > std::numeric_limits<std::size_t>::max() / uSize) {
+				throw std::length_error { "HTTP response size overflow" };
+				}
+
+			 std::size_t const uBytes = uSize * uCount;
+			 aContext.strResponse.append(pData, uBytes);
+			 return uBytes;
+			 }
+		  catch (...) {
+			 aContext.aCallbackError = std::current_exception();
+			 return 0;
+			 }
+		  }
+
+
+
 	public:
 
 	   CurlDownloader() : aEnvironment(),  aCurl(curl_easy_init(), &curl_easy_cleanup) {
@@ -263,6 +324,59 @@
 			 }
 
 		  DownloadFileImpl(svUrl, aPath, &fnProgress);
+		  }
+
+
+	   // Phase 2
+	   [[nodiscard]] std::string GetString(std::string_view svUrl) {
+		  if (svUrl.empty()) {
+			 throw std::invalid_argument{"URL must not be empty"};
+			 }
+
+		  auto upErrorBuffer = ConfigureRequest(svUrl);
+
+
+		  StringTransferContext aContext;
+
+		  SetOption(CURLOPT_USERAGENT, "adecc-DeckKernel/0.1 (+https://github.com/adeccscholar/DeckKernel)");
+		  std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> upHeaders {
+					  curl_slist_append(nullptr, "Accept: application/json"), &curl_slist_free_all };
+
+		  if (!upHeaders) {
+			 throw std::bad_alloc{};
+			 }
+
+		  SetOption(CURLOPT_HTTPHEADER, upHeaders.get());
+
+		  SetOption(CURLOPT_PROTOCOLS_STR,       "https");
+		  SetOption(CURLOPT_REDIR_PROTOCOLS_STR, "https");
+		  SetOption(CURLOPT_ACCEPT_ENCODING,     "");
+		  SetOption(CURLOPT_TIMEOUT,             60L);
+
+
+		  SetOption(CURLOPT_WRITEFUNCTION,   &CurlDownloader::WriteStringCallback);
+		  SetOption(CURLOPT_WRITEDATA,       &aContext);
+
+		  CURLcode const eResult = curl_easy_perform(aCurl.get());
+
+		  if (aContext.aCallbackError) {
+			 std::rethrow_exception(aContext.aCallbackError);
+			 }
+
+		  if (eResult != CURLE_OK) {
+			 throw std::runtime_error { std::format("HTTP request failed: {}",
+										(*upErrorBuffer)[0] != '\0' ? upErrorBuffer->data()
+															: curl_easy_strerror(eResult))  };
+			 }
+
+		  long iHttpStatus {};
+		  CURLcode const eInfo = curl_easy_getinfo(aCurl.get(), CURLINFO_RESPONSE_CODE, &iHttpStatus);
+
+		  if (iHttpStatus != 200L) {
+			 throw std::runtime_error{ std::format("HTTP {}: {}", iHttpStatus, aContext.strResponse.substr(0, 2048)) };
+			 }
+
+		  return std::move(aContext.strResponse);
 		  }
 
  };

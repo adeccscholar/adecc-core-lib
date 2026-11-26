@@ -1,7 +1,7 @@
 #pragma once
 
-#include "stream_tools.h"
-#include "delphi_concepts.h"
+#include <adecc\cpp_core\stream_tools.h>
+#include <adecc\Delphi_Tools\delphi_concepts.h>
 
 #include <System.hpp>               
 #include <System.Rtti.hpp>
