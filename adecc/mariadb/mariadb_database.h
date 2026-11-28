@@ -8,6 +8,7 @@
 through ownership transfer. A serverless test validates the Concepts.
 */
 #include <adecc/cpp_core/database_definitions.h>
+#include <adecc/cpp_core/database_exception.h>
 #include <mysql.h>
 #include <cstdint>
 #include <format>
@@ -42,23 +43,49 @@ namespace adecc::db::mariadb {
       }
    public:
       mariadb_database()=default;
-      explicit mariadb_database(mariadb_credentials credentials)
-         : aCredentials(std::move(credentials)) {}
+      /**
+      \brief Constructs and connects the physical database.
+      \details Matches the PostgreSQL and SQL Server ODBC credential constructors.
+      \param aCred Connection credentials.
+      \throw database_exception Connection could not be established.
+      \post The database is connected.
+      */
+      explicit mariadb_database(mariadb_credentials const& aCred)
+         : aCredentials{ aCred } {
+         ConnectOrThrow_();
+         }
       mariadb_database(mariadb_database const& rhs)
          : aCredentials(rhs.aCredentials) {
-         if(rhs.Connected()) (void)Connect();
+         if(rhs.Connected()) {
+            ConnectOrThrow_();
+            }
       }
       mariadb_database& operator=(mariadb_database const& rhs) {
          if(this!=&rhs) {
             pConnection.reset();
             boTransaction=false;
             aCredentials=rhs.aCredentials;
-            if(rhs.Connected()) (void)Connect();
+            if(rhs.Connected()) {
+            ConnectOrThrow_();
+            }
          }
          return *this;
       }
-      mariadb_database(mariadb_database&&)=default;
-      mariadb_database& operator=(mariadb_database&&)=default;
+      mariadb_database(mariadb_database&& rhs) noexcept
+         : aCredentials{ std::move(rhs.aCredentials) },
+           pConnection{ std::move(rhs.pConnection) },
+           boTransaction{ std::exchange(rhs.boTransaction, false) } {
+         }
+
+      mariadb_database& operator=(mariadb_database&& rhs) noexcept {
+         if(this != &rhs) {
+            pConnection.reset();
+            aCredentials = std::move(rhs.aCredentials);
+            pConnection = std::move(rhs.pConnection);
+            boTransaction = std::exchange(rhs.boTransaction, false);
+            }
+         return *this;
+         }
       [[nodiscard]] std::string GetServer() const {
          return std::format("{}:{}",aCredentials.strHost,aCredentials.uPort);
       }
@@ -122,6 +149,26 @@ namespace adecc::db::mariadb {
          boTransaction=false;
          return true;
       }
+
+   private:
+      /**
+      \brief Connects or throws the common database exception.
+      \details Preserves the diagnostic contract of the other native adapters.
+      \throw database_exception Connection failed.
+      \post The database is connected.
+      */
+      void ConnectOrThrow_() {
+         auto const aResult = Connect();
+         if(!aResult) {
+            auto const& [info, strMessage, strDetails] = aResult.error();
+            (void)info;
+            throw database_exception(strMessage, GetServer(), GetInformation(), strDetails);
+            }
+         if(!*aResult) {
+            throw database_exception("database not connected", GetServer(),
+               GetInformation(), "Connect returned false");
+            }
+         }
    };
 
    static_assert(framework_database_type<mariadb_database>);
