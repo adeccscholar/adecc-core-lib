@@ -8,7 +8,11 @@
 #include "openxlsx_grid_style.h"
 #include "../cpp_core/grid_backend_concepts.h"
 
+#if __has_include(<OpenXLSX/OpenXLSX.hpp>)
+#include <OpenXLSX/OpenXLSX.hpp>
+#else
 #include <OpenXLSX.hpp>
+#endif
 #include <cstddef>
 #include <cstdint>
 #include <limits>
