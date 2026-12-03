@@ -14,6 +14,9 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include <functional>
+#include <string_view>
+#include "text_blocks.h"
 
 namespace adecc::domain {
    /// \brief Independent Cartesian coordinate; y increases with the row index.
@@ -92,6 +95,53 @@ namespace adecc::domain {
       std::span<T const> Cells() const& noexcept { return vecCells; }
       std::span<T> Cells() && = delete;
       std::span<T const> Cells() const&& = delete;
+
+      /**
+      \brief Borrow a contiguous row.
+      \param uY Zero-based row index.
+      \returns Row span with Width() cells.
+      \throw std::out_of_range Invalid row.
+      */
+      std::span<T> Row(std::size_t uY) & {
+         if(uY>=uHeight) throw std::out_of_range("Grid row");
+         return Cells().subspan(uY*uWidth,uWidth);
+         }
+      std::span<T const> Row(std::size_t uY) const& {
+         if(uY>=uHeight) throw std::out_of_range("Grid row");
+         return Cells().subspan(uY*uWidth,uWidth);
+         }
+      std::span<T> Row(std::size_t) && = delete;
+      std::span<T const> Row(std::size_t) const&& = delete;
+
+      /**
+      \brief Construct a rectangular character grid without copying or compacting input.
+      \details The decoder defines allowed cell values. LF and CRLF are accepted;
+      an unterminated final row is supported. Empty and ragged rows are rejected.
+      \tparam F Callable mapping char to T.
+      \param svText Complete borrowed input buffer.
+      \param aDecode Cell decoder, invoked once per cell.
+      \returns Owning row-major grid.
+      \throw std::invalid_argument Empty or nonrectangular input.
+      \throw Propagates decoder and allocation exceptions.
+      */
+      template<class F> requires std::invocable<F&,char> &&
+         std::convertible_to<std::invoke_result_t<F&,char>,T>
+      static Grid2D FromText(std::string_view svText,F&& aDecode) {
+         auto const uHeight=CountLines(svText);
+         auto svFirst=svText.substr(0,svText.find('\n'));
+         if(!svFirst.empty() && svFirst.back()=='\r') svFirst.remove_suffix(1);
+         auto const uWidth=svFirst.size();
+         if(!uHeight || !uWidth) throw std::invalid_argument("Empty grid");
+         Grid2D aGrid(uWidth,uHeight);
+         std::size_t uY=0;
+         ForEachLine(svText,[&](std::string_view svLine) {
+            if(svLine.size()!=uWidth) throw std::invalid_argument("Nonrectangular grid");
+            std::ranges::transform(svLine,aGrid.Row(uY++).begin(),[&](char ch) -> T {
+               return std::invoke(aDecode,ch);
+               });
+            });
+         return aGrid;
+         }
 
       /// \brief Checked Cartesian access.
       /// \param aPoint Cell coordinate.
