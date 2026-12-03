@@ -632,3 +632,10 @@ When adding or changing a component, ask:
 
 If the final question about migration reveals a core dependency on a boundary technology, the dependency direction
 should be reconsidered.
+
+## BuildEngine library extensions
+
+Reusable implementations that require managed third-party libraries belong in
+[`cpp_buildengine_libs`](../cpp_buildengine_libs/README.md). Keep `cpp_core` and
+`cpp_domain` independent of that layer and its external packages. The optional
+CMake component `adecc::buildengine_libs` does not implicitly link third-party libraries.
