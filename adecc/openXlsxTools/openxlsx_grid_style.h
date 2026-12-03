@@ -27,9 +27,12 @@ struct ExcelCellStyle {
    std::optional<RGB> foreground;
    std::optional<bool> bold;
    std::optional<bool> italic;
+   // Custom OOXML format code (date, time, numeric, currency, etc.).
+   // nullopt inherits the existing cell/column format.
+   std::optional<std::string> number_format;
 
    [[nodiscard]] bool empty() const noexcept {
-      return !background && !foreground && !bold && !italic;
+      return !background && !foreground && !bold && !italic && !number_format;
    }
    auto operator<=>(ExcelCellStyle const&) const = default;
 };
