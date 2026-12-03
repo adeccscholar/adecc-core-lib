@@ -4,7 +4,11 @@
 
 #include "../cpp_core/value_types.h"
 
+#if __has_include(<OpenXLSX/OpenXLSX.hpp>)
+#include <OpenXLSX/OpenXLSX.hpp>
+#else
 #include <OpenXLSX.hpp>
+#endif
 #include <charconv>
 #include <concepts>
 #include <chrono>
