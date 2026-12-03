@@ -65,6 +65,26 @@ inline void set_ustr(ty* p, std::string const& s) {
    }
 
 
+/*!
+   \brief Writes a UnicodeString to the writable text property of a Delphi component.
+   \details Preserves Unicode paths without an ANSI or UTF-8 round trip.
+   \tparam ty Compile-time component type with a writable text property.
+   \tparam text_ty Exact UnicodeString input type.
+   \param p Component to update.
+   \param strText Unicode value for Text, Caption or SimpleText.
+   \returns Nothing.
+   \throw Exceptions forwarded from the component property setter.
+*/
+template <typename ty, typename text_ty>
+   requires HasWritableUnicodeStringProp<ty> &&
+      std::same_as<std::remove_cvref_t<text_ty>, System::UnicodeString>
+inline void set_ustr(ty* p, text_ty&& strText) {
+   if constexpr (HasWritableText<ty>) p->Text = strText;
+   else if constexpr (HasWritableCaption<ty>) p->Caption = strText;
+   else p->SimpleText = strText;
+   }
+
+
 
 inline System::Classes::TStrings* tryGetStringList(System::Classes::TComponent *const pComp, std::string const& pName) {
    if(pComp == nullptr) return nullptr;
