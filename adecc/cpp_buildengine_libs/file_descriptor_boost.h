@@ -6,6 +6,7 @@
 #include <boost/iostreams/device/file_descriptor.hpp>
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <ios>
 #include <limits>
 #include <stdexcept>
@@ -84,5 +85,23 @@ namespace adecc::buildengine {
          if(iWritten<=0 || iWritten>iRemaining) throw std::runtime_error("Incomplete file write");
          uOffset+=static_cast<std::size_t>(iWritten);
          }
+      }
+
+   /**
+   \brief Determine input length on the open seekable device and rewind.
+   \details Avoid a separate pathname metadata query. The caller must own
+   an immutable regular file during reading.
+   \param aSource Open binary input device.
+   \returns File length in bytes.
+   \throw std::length_error Unsupported length.
+   \throw std::runtime_error Rewind failure.
+   */
+   inline std::size_t RewindAndGetSize(boost::iostreams::file_descriptor& aSource) {
+      auto const iSize=static_cast<std::streamoff>(aSource.seek(0,std::ios::end));
+      if(iSize<0 || static_cast<std::uintmax_t>(iSize)>std::numeric_limits<std::size_t>::max())
+         throw std::length_error("Unsupported input length");
+      if(aSource.seek(0,std::ios::beg)!=std::streampos(0))
+         throw std::runtime_error("Input rewind failed");
+      return static_cast<std::size_t>(iSize);
       }
    }
