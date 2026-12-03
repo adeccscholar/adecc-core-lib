@@ -20,7 +20,6 @@ public:
    /**
    \brief Constructs a session without an active canvas.
    \details A canvas is explicitly selected with Begin().
-   \param None No parameters.
    \returns A resource-owning session.
    \throw Nothing.
    */
@@ -34,7 +33,6 @@ public:
    /**
    \brief Finishes any active painter operation during scope cleanup.
    \details Destructors never throw; Save() is not called implicitly.
-   \param None No parameters.
    \returns Nothing.
    \throw Nothing.
    */
@@ -61,7 +59,6 @@ public:
    /**
    \brief Provides the active PoDoFo painter.
    \details Operations requiring an active canvas may be performed directly.
-   \param None No parameters.
    \returns Mutable painter reference.
    \throw std::logic_error If no active page exists.
    */
@@ -74,7 +71,6 @@ public:
    /**
    \brief Finalizes the active drawing operation.
    \details Idempotent when no page is active, and explicit for error reporting.
-   \param None No parameters.
    \returns Nothing.
    \throw std::exception On PoDoFo finalization failures.
    \post The session has no active drawing operation on success.
