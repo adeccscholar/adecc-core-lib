@@ -94,6 +94,12 @@ struct WorkbookSession final {
          format.setFillIndex(fillIndex);
          format.setApplyFill(true);
       }
+      if(style.number_format) {
+         if(style.number_format->empty())
+            throw std::invalid_argument{"Empty Excel cell number format"};
+         format.setNumberFormatId(number_format(*style.number_format));
+         format.setApplyNumberFormat(true);
+      }
       appearance_styles.emplace(key, index);
       return index;
    }
@@ -108,6 +114,13 @@ struct WorkbookSession final {
          if(style.bold) font.setBold(*style.bold);
          if(style.italic) font.setItalic(*style.italic);
          if(style.foreground) font.setFontColor(xl_color(*style.foreground));
+      }
+      if(style.number_format) {
+         if(style.number_format->empty())
+            throw std::invalid_argument{"Empty Excel differential number format"};
+         auto theNumberFormat=format.numFmt();
+         theNumberFormat.setNumberFormatId(number_format(*style.number_format));
+         theNumberFormat.setFormatCode(*style.number_format);
       }
       if(style.background) {
          auto fill = format.fill();
