@@ -60,3 +60,48 @@ and the rule's column index is validated against the selected grid width.
 OpenXLSX headers can be provided by either
 `<OpenXLSX/OpenXLSX.hpp>` or the legacy `<OpenXLSX.hpp>`
 include layout. This intentionally supports existing consumers.
+
+## Shared number, date, and currency formatting
+
+`ExcelCellStyle::number_format` is an optional OOXML number-format code.
+It is shared by ordinary cell appearance, column defaults, and conditional
+Excel differential formats. An absent value preserves an existing format;
+an explicitly empty value is invalid. Examples:
+
+```cpp
+adecc::openxlsx_grid::ExcelCellStyle theDateStyle{
+   .number_format="yyyy-mm-dd"
+};
+adecc::openxlsx_grid::ExcelCellStyle theCurrencyStyle{
+   .foreground=adecc::openxlsx_grid::RGB{40U,70U,110U},
+   .number_format="#,##0.00 \"EUR\""
+};
+```
+
+The existing `ExcelColumnFormat::number_format` string remains source
+compatible. A new `ExcelColumnFormat::cell_style` can additionally provide
+foreground, background, font attributes and an optional number format.
+If both paths specify different number-format strings, the backend raises
+`std::invalid_argument` instead of silently overriding the caller.
+
+Column defaults are combined with alignment and automatic value-type
+formatting using the shared copy-on-write format cache. A conditional style
+only supplies explicitly configured properties; it cannot erase unrelated
+column formatting. Custom differential number formats are written with both
+`numFmtId` and `formatCode`.
+
+For example, the fourth element of a caption tuple can specify the
+column presentation:
+
+```cpp
+using namespace adecc::openxlsx_grid;
+ExcelColumnFormat theColumn{
+   .cell_style=ExcelCellStyle{
+      .bold=true,
+      .number_format="yyyy-mm-dd"
+   }
+};
+```
+
+This feature has not yet been verified by a bcc64x Release build or an
+Excel interoperability test.
