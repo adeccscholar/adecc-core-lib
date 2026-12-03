@@ -133,7 +133,12 @@ struct WorkbookSession final {
          }
 
          auto const& pattern = region.style.row_styles();
-         if(pattern.empty() || region.rows == 0) continue;
+         auto const& vecRules = region.style.value_rules();
+         if((pattern.empty() && vecRules.empty()) || region.rows == 0) continue;
+         for(ExcelRowValueRule const& theRule:vecRules)
+            if(theRule.column>=region.columns)
+               throw std::out_of_range{
+                  "Excel row style references a column outside the selected grid"};
          auto const data_first = std::uint32_t(region.first_row) +
                                  (region.captions ? 1u : 0u);
          auto const data_last = data_first + static_cast<std::uint32_t>(region.rows) - 1u;
@@ -166,6 +171,26 @@ struct WorkbookSession final {
             rule.setFormula(
                "MOD(ROW()-" + std::to_string(data_first) + "," +
                std::to_string(pattern.size()) + ")=" + std::to_string(slot));
+         }
+         for(ExcelRowValueRule const& theRule:vecRules) {
+            if(theRule.style.empty()) continue;
+            std::string strLiteral;
+            for(char const ch:theRule.equals) {
+               if(ch=='"') strLiteral+="\"\"";
+               else strLiteral+=ch;
+            }
+            std::string const strColumn=excel_column(
+               static_cast<std::uint32_t>(region.first_column)+
+               static_cast<std::uint32_t>(theRule.column));
+            auto const uFormat=differential_style(theRule.style);
+            auto const uRule=rules.create();
+            auto theRuleNode=rules.cfRuleByIndex(uRule);
+            theRuleNode.setType(OpenXLSX::XLCfType::Expression);
+            theRuleNode.setDxfId(uFormat);
+            // An absolute column and relative row preserve semantics when
+            // Excel reorders data rows through sorting or filtering.
+            theRuleNode.setFormula("$"+strColumn+
+               std::to_string(data_first)+"=\""+strLiteral+"\"");
          }
          region.conditional_format_index = index;
       }
