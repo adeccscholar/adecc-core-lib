@@ -74,6 +74,28 @@ public:
       return session_->document.workbook().worksheetNames();
    }
 
+   /**
+   \brief Renames a worksheet while no GridModel retains a session lease.
+   \details Prevents dangling named grid references. Resource ownership and
+      explicit persistence remain unchanged.
+   \param strOldName Existing worksheet name.
+   \param strNewName Unique destination worksheet name.
+   \returns Nothing.
+   \throw std::exception On invalid names, live grid views, or worksheet errors.
+   */
+   void rename_sheet(std::string const& strOldName,
+      std::string const& strNewName) {
+      session_->require_open();
+      if(session_.use_count()>1)
+         throw std::logic_error{"Cannot rename a worksheet with live grid views"};
+      if(strNewName.empty() || !sheet_exists(strOldName) ||
+         sheet_exists(strNewName))
+         throw std::invalid_argument{"Invalid Excel worksheet rename"};
+      session_->document.workbook().worksheet(strOldName).setName(strNewName);
+      for(auto const& pRegion:session_->styled_regions)
+         if(pRegion->sheet==strOldName) pRegion->sheet=strNewName;
+   }
+
    void add_sheet(std::string const& sheet_name) {
       session_->require_open();
       if(sheet_name.empty() || sheet_exists(sheet_name))
