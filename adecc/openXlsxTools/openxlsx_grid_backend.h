@@ -47,7 +47,8 @@ public:
       : session_(std::move(session)), sheet_name_(std::move(sheet_name)),
         region_(region), rows_(region.data_rows), columns_(region.columns),
         captions_(region.has_captions), alignments_(region.columns),
-        number_formats_(region.columns), prepared_styles_(region.columns) {
+        number_formats_(region.columns), prepared_styles_(region.columns),
+        column_styles_(region.columns) {
       if(!session_) throw std::invalid_argument("OpenXLSX document is null");
       session_->require_open();
       if(sheet_name_.empty()) throw std::invalid_argument("Excel sheet name is empty");
@@ -105,6 +106,7 @@ public:
          alignments_.clear();
          number_formats_.clear();
          prepared_styles_.clear();
+         column_styles_.clear();
          if(style_region_) {
             style_region_->rows = 0;
             style_region_->columns = 0;
@@ -128,6 +130,7 @@ public:
       alignments_.assign(columns_, std::nullopt);
       number_formats_.assign(columns_, std::nullopt);
       prepared_styles_.assign(columns_, std::nullopt);
+      column_styles_.assign(columns_, ExcelCellStyle{});
       sync_style_region_();
 
       auto sheet = sheet_();
@@ -156,9 +159,21 @@ public:
          if constexpr (sizeof...(Hdr) >= 4) {
             using Extra = std::remove_cvref_t<decltype(std::get<3>(values[col]))>;
             if constexpr (std::same_as<Extra, ExcelColumnFormat>) {
-               auto const& format = std::get<3>(values[col]).number_format;
-               if(!format.empty())
-                  number_formats_[col] = session_->number_format(format);
+               ExcelColumnFormat const& theFormat=std::get<3>(values[col]);
+               column_styles_[col]=theFormat.cell_style;
+               std::string const& strLegacy=theFormat.number_format;
+               auto const& theCurrent=column_styles_[col].number_format;
+               if(!strLegacy.empty() && theCurrent && *theCurrent!=strLegacy)
+                  throw std::invalid_argument{
+                     "Conflicting Excel column number format declarations"};
+               if(!strLegacy.empty() && !theCurrent)
+                  column_styles_[col].number_format=strLegacy;
+               if(column_styles_[col].number_format) {
+                  if(column_styles_[col].number_format->empty())
+                     throw std::invalid_argument{"Empty Excel column number format"};
+                  number_formats_[col]=session_->number_format(
+                     *column_styles_[col].number_format);
+               }
             }
          }
 
@@ -169,14 +184,19 @@ public:
 
          // Precompute the column style once. Data cells with the standard base
          // format reuse this ID directly, independently of their row count.
-         if(number_formats_[col] || alignments_[col])
-            prepared_styles_[col] = session_->cell_style(
+         if(number_formats_[col] || alignments_[col] ||
+            !column_styles_[col].empty()) {
+            OpenXLSX::XLStyleIndex uStyle=session_->cell_style(
                0, number_formats_[col], alignments_[col]);
+            prepared_styles_[col]=session_->appearance_style(
+               uStyle,column_styles_[col]);
+         }
       }
       // Also apply the column alignments to the previously selected data rows.
       for(size_type row = 0; row < rows_; ++row) {
          for(size_type col = 0; col < columns_; ++col) {
-            if(!alignments_[col] && !number_formats_[col]) continue;
+            if(!alignments_[col] && !number_formats_[col] &&
+               column_styles_[col].empty()) continue;
             auto cell = sheet.cell(excel_row_(row), excel_column_(col));
             style_cell_(cell, col);
          }
@@ -325,15 +345,18 @@ private:
             number_format = 0;
       }
 
-      if(!number_format && !alignments_[col]) return;
-      auto const base = cell.cellFormat();
-      if(base == 0 && number_format == number_formats_[col] &&
+      if(!number_format && !alignments_[col] &&
+         column_styles_[col].empty()) return;
+      auto const base=cell.cellFormat();
+      if(base==0 && number_format==number_formats_[col] &&
          prepared_styles_[col]) {
          cell.setCellFormat(*prepared_styles_[col]);
       }
       else {
-         cell.setCellFormat(session_->cell_style(
-            base, number_format, alignments_[col]));
+         auto const uFormat=session_->cell_style(
+            base,number_format,alignments_[col]);
+         cell.setCellFormat(session_->appearance_style(
+            uFormat,column_styles_[col]));
       }
    }
 
@@ -350,6 +373,7 @@ private:
    std::vector<std::optional<OpenXLSX::XLAlignmentStyle>> alignments_;
    std::vector<std::optional<std::uint32_t>> number_formats_;
    std::vector<std::optional<OpenXLSX::XLStyleIndex>> prepared_styles_;
+   std::vector<ExcelCellStyle> column_styles_;
 };
 
 static_assert(adecc::grid::grid_concept<OpenXLSXGridBackend>,
