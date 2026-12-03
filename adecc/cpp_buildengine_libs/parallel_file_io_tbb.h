@@ -4,6 +4,7 @@
 
 #include <oneapi/tbb/blocked_range.h>
 #include <oneapi/tbb/parallel_for.h>
+#include <oneapi/tbb/task_group.h>
 #include <algorithm>
 #include <cstddef>
 #include <filesystem>
@@ -56,11 +57,54 @@ namespace adecc::buildengine {
       aFile.close();
       }
 
+   namespace detail {
+      /**
+      \brief Delete one exclusively owned subtree.
+      \details Enumerate before mutating; independent child directories are
+      scheduled recursively and leaf files in large directories are batched.
+      \param aRoot Directory to delete.
+      \throw std::filesystem::filesystem_error Filesystem failure.
+      */
+      inline void DeleteTree(std::filesystem::path const& aRoot) {
+         namespace fs=std::filesystem;
+         std::vector<fs::path> vecDirectories,vecFiles;
+         for(auto const& aEntry:fs::directory_iterator(aRoot)) {
+            auto const aStatus=aEntry.symlink_status();
+            if(fs::is_symlink(aStatus))
+               throw std::runtime_error("Unexpected symbolic link: "+aEntry.path().string());
+            if(fs::is_directory(aStatus)) vecDirectories.push_back(aEntry.path());
+            else vecFiles.push_back(aEntry.path());
+            }
+         auto RemoveFile=[&](std::size_t uI) {
+            if(!fs::remove(vecFiles[uI]))
+               throw std::runtime_error("Expected entry disappeared: "+vecFiles[uI].string());
+            };
+         oneapi::tbb::task_group aTasks;
+         // Use run_and_wait so that any scheduling or file-removal exception
+         // is propagated only after all child tasks have completed/cancelled.
+         aTasks.run_and_wait([&] {
+            for(auto const& aChild:vecDirectories)
+               aTasks.run([aChild] { DeleteTree(aChild); });
+            if(vecFiles.size()<64) {
+               for(std::size_t uI=0;uI<vecFiles.size();++uI) RemoveFile(uI);
+               }
+            else {
+               oneapi::tbb::parallel_for(
+                  oneapi::tbb::blocked_range<std::size_t>(0,vecFiles.size(),32),
+                  [&](auto const& aRange) {
+                     for(std::size_t uI=aRange.begin();uI<aRange.end();++uI) RemoveFile(uI);
+                     });
+               }
+            });
+         if(!fs::remove(aRoot))
+            throw std::runtime_error("Expected directory disappeared: "+aRoot.string());
+         }
+      }
+
    /**
    \brief Remove descendant trees in parallel, retaining root and root files.
-   \details Each directory is enumerated once. Files are removed in the same
-   task that discovers them; directories are removed bottom-up after all
-   children complete. Symbolic links are never traversed.
+   \details Independent subtrees complete without global level barriers.
+   Symbolic links are rejected, never traversed.
    \pre The caller exclusively controls the working tree; no mount points,
    junctions or other non-standard reparse points may exist in it.
    \param aRoot Working directory.
@@ -69,37 +113,15 @@ namespace adecc::buildengine {
    */
    inline void DeleteChildTrees(std::filesystem::path const& aRoot) {
       namespace fs=std::filesystem;
-      std::vector<std::vector<fs::path>> vecLevels(1);
+      std::vector<fs::path> vecRoots;
       for(auto const& aEntry:fs::directory_iterator(aRoot)) {
          auto const aStatus=aEntry.symlink_status();
          if(fs::is_symlink(aStatus))
             throw std::runtime_error("Unexpected symbolic link: "+aEntry.path().string());
-         if(fs::is_directory(aStatus)) vecLevels.front().push_back(aEntry.path());
+         if(fs::is_directory(aStatus)) vecRoots.push_back(aEntry.path());
          }
-      while(!vecLevels.back().empty()) {
-         auto const& vecCurrent=vecLevels.back();
-         std::vector<std::vector<fs::path>> vecChildren(vecCurrent.size());
-         ParallelIndices(vecCurrent.size(),[&](std::size_t uI) {
-            for(auto const& aEntry:fs::directory_iterator(vecCurrent[uI])) {
-               auto const aStatus=aEntry.symlink_status();
-               if(fs::is_symlink(aStatus))
-                  throw std::runtime_error("Unexpected symbolic link: "+aEntry.path().string());
-               if(fs::is_directory(aStatus)) vecChildren[uI].push_back(aEntry.path());
-               else if(!fs::remove(aEntry.path()))
-                  throw std::runtime_error("Expected entry disappeared: "+aEntry.path().string());
-               }
-            });
-         std::vector<fs::path> vecNext;
-         for(auto& vecChild:vecChildren)
-            for(auto& aPath:vecChild) vecNext.push_back(std::move(aPath));
-         if(vecNext.empty()) break;
-         vecLevels.push_back(std::move(vecNext));
-         }
-      for(auto aIt=vecLevels.rbegin();aIt!=vecLevels.rend();++aIt)
-         ParallelIndices(aIt->size(),[&](std::size_t uI) {
-            if(!fs::remove((*aIt)[uI]))
-               throw std::runtime_error("Expected directory disappeared: "+(*aIt)[uI].string());
-            });
+      ParallelIndices(vecRoots.size(),[&](std::size_t uI) {
+         detail::DeleteTree(vecRoots[uI]);
+         });
       }
-
    }
