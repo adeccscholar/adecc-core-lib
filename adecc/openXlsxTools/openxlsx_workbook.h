@@ -96,6 +96,55 @@ public:
          if(pRegion->sheet==strOldName) pRegion->sheet=strNewName;
    }
 
+   /**
+   \brief Places a titled, explanatory introduction above a worksheet table.
+   \details Title occupies row 1 and description occupies merged rows 2-3.
+      Table captions may start at row 5. The explanatory text wraps across
+      the complete table width. All styles are owned by this workbook.
+   \param strSheet Existing worksheet.
+   \param strTitle Human-readable report title.
+   \param strDescription Explanatory description displayed across all columns.
+   \param uColumns Number of columns occupied by the following table.
+   \returns Nothing.
+   \throw std::exception On invalid sheet, dimensions, or style failure.
+   */
+   void set_sheet_intro(std::string const& strSheet,
+      std::string const& strTitle,std::string const& strDescription,
+      std::size_t const uColumns) {
+      session_->require_open();
+      if(strSheet.empty() || !sheet_exists(strSheet) ||
+         uColumns==0U || uColumns>16384U)
+         throw std::invalid_argument{"Invalid Excel report introduction"};
+      auto theSheet=session_->document.workbook().worksheet(strSheet);
+      auto const strEnd=WorkbookSession::excel_column(
+         static_cast<std::uint32_t>(uColumns));
+      theSheet.mergeCells("A1:"+strEnd+"1");
+      theSheet.mergeCells("A2:"+strEnd+"3");
+      auto theTitle=theSheet.cell("A1");
+      theTitle.value()=strTitle;
+      theTitle.setCellFormat(session_->appearance_style(
+         theTitle.cellFormat(),ExcelCellStyle{
+            .background=RGB{27U,65U,114U},
+            .foreground=RGB{255U,255U,255U},
+            .bold=true}));
+      auto theDescription=theSheet.cell("A2");
+      theDescription.value()=strDescription;
+      auto const uBase=session_->appearance_style(
+         theDescription.cellFormat(),ExcelCellStyle{
+            .background=RGB{234U,240U,248U},
+            .foreground=RGB{33U,43U,55U}});
+      auto& theFormats=session_->document.styles().cellFormats();
+      auto const uWrapped=theFormats.create(
+         theFormats.cellFormatByIndex(uBase));
+      auto theFormat=theFormats.cellFormatByIndex(uWrapped);
+      theFormat.alignment(OpenXLSX::XLCreateIfMissing).setWrapText(true);
+      theFormat.setApplyAlignment(true);
+      theDescription.setCellFormat(uWrapped);
+      theSheet.row(1).setHeight(30.0);
+      theSheet.row(2).setHeight(34.0);
+      theSheet.row(3).setHeight(22.0);
+   }
+
    void add_sheet(std::string const& sheet_name) {
       session_->require_open();
       if(sheet_name.empty() || sheet_exists(sheet_name))
