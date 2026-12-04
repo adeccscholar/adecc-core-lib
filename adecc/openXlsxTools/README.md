@@ -57,9 +57,9 @@ and close. The session owns OpenXLSX resources through RAII; destructors
 do not implicitly persist changes. Styling is installed on `save()`,
 and the rule's column index is validated against the selected grid width.
 
-OpenXLSX headers can be provided by either
-`<OpenXLSX/OpenXLSX.hpp>` or the legacy `<OpenXLSX.hpp>`
-include layout. This intentionally supports existing consumers.
+The consuming project supplies the package's `include` directory, not an
+internal header subdirectory. OpenXLSX headers are included using the full
+package-relative name `#include <OpenXLSX/OpenXLSX.hpp>`.
 
 ## Shared number, date, and currency formatting
 
