@@ -4,11 +4,7 @@
 
 #include "openxlsx_grid_style.h"
 
-#if __has_include(<OpenXLSX/OpenXLSX.hpp>)
 #include <OpenXLSX/OpenXLSX.hpp>
-#else
-#include <OpenXLSX.hpp>
-#endif
 #include <algorithm>
 #include <cstdint>
 #include <memory>
