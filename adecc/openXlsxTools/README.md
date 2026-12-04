@@ -105,3 +105,22 @@ ExcelColumnFormat theColumn{
 
 This feature has not yet been verified by a bcc64x Release build or an
 Excel interoperability test.
+
+
+## Report worksheet introduction
+
+`OpenXLSXWorkbook::set_sheet_intro(sheet,title,description,columns)` is a
+generic report-layout helper. It uses merged cells across the supplied number
+of table columns: a styled title at row 1 and a wrapped explanation in rows
+2-3. A grid can subsequently start at row 5 using
+`workbook.grid(sheet,5U,1U)`. The helper creates owned, copy-on-write styles
+for the title and description and never retains worksheet handles beyond
+the call. The sheet must already exist; call `add_sheet` when needed.
+
+Use `ExcelGridStyle::header` for strongly contrasted table headings and
+`ExcelGridStyle::row_pattern` for alternating accessible row backgrounds.
+The conditional formatting patterns follow data rows if reordered by Excel.
+The helper is not specific to BuildEngine notifications.
+
+**Verification:** C++Builder 13/bcc64x compilation and Excel rendering
+remain [not verified].
