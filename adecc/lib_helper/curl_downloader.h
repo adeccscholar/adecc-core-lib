@@ -328,7 +328,7 @@
 
 
 	   // Phase 2
-	   [[nodiscard]] std::string GetString(std::string_view svUrl) {
+	   [[nodiscard]] std::string GetString(std::string_view svUrl, bool const bAllowHttp = false) {
 		  if (svUrl.empty()) {
 			 throw std::invalid_argument{"URL must not be empty"};
 			 }
@@ -348,7 +348,7 @@
 
 		  SetOption(CURLOPT_HTTPHEADER, upHeaders.get());
 
-		  SetOption(CURLOPT_PROTOCOLS_STR,       "https");
+		  SetOption(CURLOPT_PROTOCOLS_STR,       bAllowHttp ? "http,https" : "https");
 		  SetOption(CURLOPT_REDIR_PROTOCOLS_STR, "https");
 		  SetOption(CURLOPT_ACCEPT_ENCODING,     "");
 		  SetOption(CURLOPT_TIMEOUT,             60L);
