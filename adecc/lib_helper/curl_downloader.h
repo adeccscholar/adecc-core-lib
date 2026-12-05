@@ -63,7 +63,7 @@
 				}
 
 			 ~TemporaryFile() noexcept {
-				if(boInstalled) {
+				if(!boInstalled) {
 				   std::error_code aError;
 				   std::filesystem::remove(aPath, aError);
 				   }
