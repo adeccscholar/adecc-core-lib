@@ -114,10 +114,12 @@ private:
       std::string const& strUrl,std::string const& strMethod,
       std::vector<std::string> const& vecHeaders,
       std::filesystem::path const& theFile,
-      ProgressCallback const* pProgress) {
+      ProgressCallback const* pProgress,
+      std::string const& strJsonBody={}) {
       if(!strUrl.starts_with("https://"))
          throw std::invalid_argument{"Uploads require an HTTPS URL"};
-      if(strMethod!="GET" && strMethod!="DELETE" && strMethod!="POST")
+      if(strMethod!="GET" && strMethod!="DELETE" && strMethod!="POST" &&
+         strMethod!="PATCH")
          throw std::invalid_argument{"Unsupported HTTP upload method"};
 
       struct CurlEnvironment final {
@@ -187,6 +189,12 @@ private:
       }
       else if(strMethod=="DELETE")
          fnSet(CURLOPT_CUSTOMREQUEST,"DELETE");
+      else if(strMethod=="PATCH") {
+         fnSet(CURLOPT_CUSTOMREQUEST,"PATCH");
+         fnSet(CURLOPT_POSTFIELDS,strJsonBody.c_str());
+         fnSet(CURLOPT_POSTFIELDSIZE_LARGE,
+            static_cast<curl_off_t>(strJsonBody.size()));
+      }
       if(pProgress) {
          theContext.pProgress=pProgress;
          fnSet(CURLOPT_XFERINFOFUNCTION,&CurlUploader::Progress);
@@ -236,6 +244,22 @@ public:
    void Delete(std::string const& strUrl,
       std::vector<std::string> const& vecHeaders) const {
       (void)Perform(strUrl,"DELETE",vecHeaders,{},nullptr);
+   }
+
+   /**
+   \brief Sends a JSON PATCH to an HTTPS API.
+   \details Intended for setting metadata after a binary upload; no credentials
+      are retained beyond the call.
+   \param strUrl HTTPS resource URL.
+   \param strJsonBody JSON request body, already serialized by the caller.
+   \param vecHeaders Authenticated request headers.
+   \returns Raw API response.
+   \throw std::exception On HTTP/transport failure.
+   */
+   [[nodiscard]] std::string PatchJson(std::string const& strUrl,
+      std::string const& strJsonBody,
+      std::vector<std::string> const& vecHeaders) const {
+      return Perform(strUrl,"PATCH",vecHeaders,{},nullptr,strJsonBody);
    }
 
    /**
