@@ -434,6 +434,21 @@ public:
    }
 
    /**
+   \brief Creates or updates a repository file through an HTTPS JSON PUT.
+   \details GitHub Contents API uses this operation for bootstrap metadata.
+   \param strUrl HTTPS resource URL.
+   \param strJsonBody Serialized JSON payload.
+   \param vecHeaders Authenticated request headers.
+   \returns Raw API response.
+   \throw std::exception On HTTP/transport failure.
+   */
+   [[nodiscard]] std::string PutJson(std::string const& strUrl,
+      std::string const& strJsonBody,
+      std::vector<std::string> const& vecHeaders) const {
+      return Perform(strUrl,"PUT",vecHeaders,{},nullptr,strJsonBody);
+   }
+
+   /**
    \brief Streams an existing file to an HTTPS endpoint using POST.
    \details The file is never loaded into memory, and libcurl publishes actual
       uploaded byte counts through fnProgress.
