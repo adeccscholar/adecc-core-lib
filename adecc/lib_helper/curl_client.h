@@ -125,97 +125,11 @@ private:
       };
       static CurlEnvironment theEnvironment;
    }
-   struct DownloadContext final {
-      std::ofstream theOutput;
-      std::function<bool(curl_off_t,curl_off_t)> const* pProgress{};
-      std::exception_ptr pError;
-      bool bCancelled{};
-   };
-   [[nodiscard]] static std::size_t WriteDownload(char* pData,
-      std::size_t uSize,std::size_t uCount,void* pOpaque) noexcept {
-      auto& theContext=*static_cast<DownloadContext*>(pOpaque);
-      try {
-         if(uSize && uCount>std::numeric_limits<std::size_t>::max()/uSize)
-            throw std::runtime_error{"Download size overflow"};
-         auto const uBytes=uSize*uCount;
-         theContext.theOutput.write(pData,static_cast<std::streamsize>(uBytes));
-         if(!theContext.theOutput) throw std::runtime_error{"Download disk write failed"};
-         return uBytes;
-      }
-      catch(...) {
-         theContext.pError=std::current_exception();
-         return 0U;
-      }
-   }
-   [[nodiscard]] static int ProgressDownload(void* pOpaque,curl_off_t iTotal,
-      curl_off_t iCurrent,curl_off_t,curl_off_t) noexcept {
-      auto& theContext=*static_cast<DownloadContext*>(pOpaque);
-      try {
-         if(theContext.pProgress &&
-            !(*theContext.pProgress)(iCurrent,iTotal)) {
-            theContext.bCancelled=true;
-            return 1;
-         }
-         return 0;
-      }
-      catch(...) {
-         theContext.pError=std::current_exception();
-         return 1;
-      }
-   }
-
-   [[nodiscard]] static std::string Perform(
-      std::string const& strUrl,std::string const& strMethod,
-      std::vector<std::string> const& vecHeaders,
-      std::filesystem::path const& theFile,
-      ProgressCallback const* pProgress,
-      std::string const& strJsonBody={},bool bAllowHttp=false) {
-      if(!strUrl.starts_with("https://") &&
-         !(bAllowHttp && strUrl.starts_with("http://")))
-         throw std::invalid_argument{"HTTP transport not permitted for this endpoint"};
-      if(strMethod!="GET" && strMethod!="DELETE" && strMethod!="POST" &&
-         strMethod!="PATCH")
-         throw std::invalid_argument{"Unsupported HTTP upload method"};
-
-      EnsureCurlInitialized();
-      std::unique_ptr<CURL,CurlCleanup> pCurl{curl_easy_init()};
-      if(!pCurl) throw std::runtime_error{"curl_easy_init failed"};
-      std::unique_ptr<curl_slist,HeadersCleanup> pHeaders;
-      curl_slist* pHeaderHead{};
-      for(auto const& strHeader:vecHeaders) {
-         if(strHeader.find('\r')!=std::string::npos ||
-            strHeader.find('\n')!=std::string::npos)
-            throw std::invalid_argument{"HTTP header contains invalid characters"};
-         curl_slist* const pNew=curl_slist_append(pHeaderHead,strHeader.c_str());
-         if(!pNew) {
-            curl_slist_free_all(pHeaderHead);
-            throw std::bad_alloc{};
-         }
-         pHeaderHead=pNew;
-      }
-      pHeaders.reset(pHeaderHead);
-      auto const fnSet=[&](CURLoption const eOption,auto const aValue) {
-         CURLcode const eResult=curl_easy_setopt(pCurl.get(),eOption,aValue);
-         if(eResult!=CURLE_OK)
-            throw std::runtime_error{std::format("curl option failed: {}",
-               curl_easy_strerror(eResult))};
-      };
-      TransferContext theContext;
-      std::array<char,CURL_ERROR_SIZE> arrError{};
-      fnSet(CURLOPT_URL,strUrl.c_str());
-      fnSet(CURLOPT_PROTOCOLS_STR,bAllowHttp?"http,https":"https");
-      fnSet(CURLOPT_REDIR_PROTOCOLS_STR,"https");
-      fnSet(CURLOPT_SSL_VERIFYPEER,1L);
-      fnSet(CURLOPT_SSL_VERIFYHOST,2L);
-      #if defined(_WIN32)
-      fnSet(CURLOPT_SSL_OPTIONS,CURLSSLOPT_NATIVE_CA);
-      #endif
-      fnSet(CURLOPT_FOLLOWLOCATION,0L);
-      fnSet(CURLOPT_CONNECTTIMEOUT,30L);
-      fnSet(CURLOPT_TIMEOUT,0L);
-      fnSet(CURLOPT_NOSIGNAL,1L);
-      fnSet(CURLOPT_USERAGENT,"adecc-BuildEngine-PackageManager/2");
-      fnSet(CURLOPT_ERRORBUFFER,arrError.data());
+   template<typename SetFunction>
+   static void ConfigureTransport(SetFunction const& fnSet,
+      std::string const& strUrl,bool bAllowHttp,bool bFollow,
+      char* szError) {
+      ConfigureTransport(fnSet,strUrl,bAllowHttp,false,arrError.data());
       fnSet(CURLOPT_HTTPHEADER,pHeaders.get());
       fnSet(CURLOPT_ACCEPT_ENCODING,"");
       fnSet(CURLOPT_WRITEFUNCTION,&CurlClient::Write);
@@ -318,22 +232,7 @@ public:
                curl_easy_strerror(eResult))};
       };
       std::array<char,CURL_ERROR_SIZE> arrError{};
-      fnSet(CURLOPT_URL,strUrl.c_str());
-      fnSet(CURLOPT_PROTOCOLS_STR,bAllowHttp?"http,https":"https");
-      fnSet(CURLOPT_REDIR_PROTOCOLS_STR,"https");
-      fnSet(CURLOPT_SSL_VERIFYPEER,1L);
-      fnSet(CURLOPT_SSL_VERIFYHOST,2L);
-      #if defined(_WIN32)
-      fnSet(CURLOPT_SSL_OPTIONS,CURLSSLOPT_NATIVE_CA);
-      #endif
-      fnSet(CURLOPT_FOLLOWLOCATION,1L);
-      fnSet(CURLOPT_MAXREDIRS,5L);
-      fnSet(CURLOPT_CONNECTTIMEOUT,30L);
-      fnSet(CURLOPT_LOW_SPEED_LIMIT,1L);
-      fnSet(CURLOPT_LOW_SPEED_TIME,120L);
-      fnSet(CURLOPT_NOSIGNAL,1L);
-      fnSet(CURLOPT_USERAGENT,"adecc-BuildEngine-PackageManager/2");
-      fnSet(CURLOPT_ERRORBUFFER,arrError.data());
+      ConfigureTransport(fnSet,strUrl,bAllowHttp,true,arrError.data());
       fnSet(CURLOPT_WRITEFUNCTION,&CurlClient::WriteDownload);
       fnSet(CURLOPT_WRITEDATA,&theContext);
       fnSet(CURLOPT_FAILONERROR,1L);
