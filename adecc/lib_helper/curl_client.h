@@ -115,6 +115,16 @@ private:
    }
 
 
+   static void EnsureCurlInitialized() {
+      struct CurlEnvironment final {
+         CurlEnvironment() {
+            if(curl_global_init(CURL_GLOBAL_DEFAULT)!=CURLE_OK)
+               throw std::runtime_error{"curl global initialization failed"};
+         }
+         ~CurlEnvironment() { curl_global_cleanup(); }
+      };
+      static CurlEnvironment theEnvironment;
+   }
    struct DownloadContext final {
       std::ofstream theOutput;
       std::function<bool(curl_off_t,curl_off_t)> const* pProgress{};
@@ -167,14 +177,7 @@ private:
          strMethod!="PATCH")
          throw std::invalid_argument{"Unsupported HTTP upload method"};
 
-      struct CurlEnvironment final {
-         CurlEnvironment() {
-            if(curl_global_init(CURL_GLOBAL_DEFAULT)!=CURLE_OK)
-               throw std::runtime_error{"curl global initialization failed"};
-         }
-         ~CurlEnvironment() { curl_global_cleanup(); }
-      };
-      static CurlEnvironment theEnvironment;
+      EnsureCurlInitialized();
       std::unique_ptr<CURL,CurlCleanup> pCurl{curl_easy_init()};
       if(!pCurl) throw std::runtime_error{"curl_easy_init failed"};
       std::unique_ptr<curl_slist,HeadersCleanup> pHeaders;
@@ -214,6 +217,7 @@ private:
       fnSet(CURLOPT_USERAGENT,"adecc-BuildEngine-PackageManager/2");
       fnSet(CURLOPT_ERRORBUFFER,arrError.data());
       fnSet(CURLOPT_HTTPHEADER,pHeaders.get());
+      fnSet(CURLOPT_ACCEPT_ENCODING,"");
       fnSet(CURLOPT_WRITEFUNCTION,&CurlClient::Write);
       fnSet(CURLOPT_WRITEDATA,&theContext);
       if(!theFile.empty()) {
@@ -249,7 +253,7 @@ private:
       CURLcode const eResult=curl_easy_perform(pCurl.get());
       if(theContext.pError) std::rethrow_exception(theContext.pError);
       if(theContext.bCancelled)
-         throw std::runtime_error{"Upload cancelled"};
+         throw std::runtime_error{"Transfer cancelled"};
       if(eResult!=CURLE_OK)
          throw std::runtime_error{std::format(
             "HTTPS transfer failed: {}",arrError[0]?arrError.data():
@@ -304,6 +308,7 @@ public:
       theContext.theOutput.open(theTemporary,std::ios::binary|std::ios::trunc);
       if(!theContext.theOutput)
          throw std::runtime_error{"Cannot create download destination"};
+      EnsureCurlInitialized();
       std::unique_ptr<CURL,CurlCleanup> pCurl{curl_easy_init()};
       if(!pCurl) throw std::runtime_error{"curl_easy_init failed"};
       auto const fnSet=[&](CURLoption const eOption,auto const aValue) {
