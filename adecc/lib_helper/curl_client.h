@@ -419,6 +419,21 @@ public:
    }
 
    /**
+   \brief Creates a REST resource with a JSON POST request.
+   \details Keeps authentication and response validation in the shared HTTP client.
+   \param strUrl HTTPS resource URL.
+   \param strJsonBody Serialized JSON payload.
+   \param vecHeaders Request headers including Content-Type.
+   \returns Raw response body.
+   \throw std::exception On HTTP/transport failure.
+   */
+   [[nodiscard]] std::string PostJson(std::string const& strUrl,
+      std::string const& strJsonBody,
+      std::vector<std::string> const& vecHeaders) const {
+      return Perform(strUrl,"POST",vecHeaders,{},nullptr,strJsonBody);
+   }
+
+   /**
    \brief Streams an existing file to an HTTPS endpoint using POST.
    \details The file is never loaded into memory, and libcurl publishes actual
       uploaded byte counts through fnProgress.
