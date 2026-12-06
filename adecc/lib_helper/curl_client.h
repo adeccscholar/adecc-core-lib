@@ -258,8 +258,8 @@ private:
          throw std::runtime_error{"Transfer cancelled"};
       if(eResult!=CURLE_OK)
          throw std::runtime_error{std::format(
-            "HTTPS transfer failed: {}",arrError[0]?arrError.data():
-            curl_easy_strerror(eResult))};
+            "HTTP transport failed ({}): {}",curl_easy_strerror(eResult),
+            arrError[0]?arrError.data():curl_easy_strerror(eResult))};
       long lStatus{};
       if(curl_easy_getinfo(pCurl.get(),CURLINFO_RESPONSE_CODE,&lStatus)!=CURLE_OK)
          throw std::runtime_error{"Cannot retrieve HTTP status"};
