@@ -212,7 +212,9 @@ private:
       #endif
       fnSet(CURLOPT_FOLLOWLOCATION,0L);
       fnSet(CURLOPT_CONNECTTIMEOUT,30L);
-      fnSet(CURLOPT_TIMEOUT,0L);
+      fnSet(CURLOPT_TIMEOUT,strMethod=="GET"?60L:0L);
+      fnSet(CURLOPT_LOW_SPEED_LIMIT,1L);
+      fnSet(CURLOPT_LOW_SPEED_TIME,120L);
       fnSet(CURLOPT_NOSIGNAL,1L);
       fnSet(CURLOPT_USERAGENT,"adecc-BuildEngine-PackageManager/2");
       fnSet(CURLOPT_ERRORBUFFER,arrError.data());
