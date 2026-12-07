@@ -8,6 +8,7 @@
 #include <optional>
 #include <map>
 #include <stdexcept>
+#include <version>
 
 namespace adecc::tests {
    namespace generator_test {
@@ -77,6 +78,17 @@ namespace adecc::tests {
             mpResult.emplace(std::move(std::get<1>(aRow)), static_cast<int>(std::get<0>(aRow)));
             }
          Check(mpResult.size() == 20 && mpResult.at("3") == 3 && mpResult.at("20") == 20);
+#if defined(__cpp_lib_ranges_as_rvalue) && defined(__cpp_lib_ranges_to_container)
+         auto mpPipeline = ProduceRows<generator_ty, identity_ty>()
+            | std::views::as_rvalue
+            | std::views::transform([](auto&& aRow) {
+                 return std::make_pair(
+                    std::get<1>(std::forward<decltype(aRow)>(aRow)),
+                    std::get<0>(std::forward<decltype(aRow)>(aRow)));
+                 })
+            | std::ranges::to<std::map<std::string, int>>();
+         Check(mpPipeline == mpResult);
+#endif
          }
 
       template<template<class> class generator_ty>
