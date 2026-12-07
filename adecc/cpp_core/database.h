@@ -1233,7 +1233,7 @@ namespace adecc {
 
                   ApplyIdentity_(tupOutput, std::get<1>(tupResult));
 
-                  co_yield tupOutput;
+                  co_yield generator_detail::Transfer(tupOutput);
                }
 
                co_return;
