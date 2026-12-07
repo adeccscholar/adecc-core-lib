@@ -19,8 +19,8 @@ This header follows the architecture described by Volker Hillmann in
 
 \see ARCHITECTURE.md#raii-and-deterministic-state
 
-\version 1.0
-\date 26.09.2026
+\version 1.1
+\date 07.12.2026
 \author Volker Hillmann (adecc Systemhaus GmbH)
 
 \copyright Copyright © 2021 - 2026 adecc Systemhaus GmbH
@@ -38,6 +38,7 @@ license from adecc Systemhaus GmbH.
 
 #pragma once
 
+#include <concepts>
 #include <type_traits>
 #include <utility>
 
@@ -51,16 +52,27 @@ namespace adecc {
             Movable but not copyable; can be disabled with \c dismiss().
    \tparam func_ty Functor/callable type, normally deduced via CTAD
 */
-template <typename func_ty> requires std::invocable<func_ty>
+template <typename func_ty> requires std::invocable<func_ty&>
 class ScopeExit {
 public:
+   static constexpr bool HasNoexcept =
+      std::is_nothrow_invocable_v<func_ty&> &&
+      std::is_nothrow_destructible_v<func_ty>;
+
    /// \brief Constructs and activates the guard
    /// \param aFn Callable executed at scope exit
    explicit ScopeExit(func_ty aFn) noexcept(std::is_nothrow_move_constructible_v<func_ty>)
       : aFn{std::move(aFn)}, uActive{true} { }
 
-   /// \brief Executes the callable if the guard is active
-   ~ScopeExit() noexcept {
+   /**
+   \brief Executes the callable if the guard is active.
+   \details The exception specification is derived from the stored callable's
+            lvalue invocation and destruction.
+   \throw Any exception propagated by the callable or its destructor.
+   \warning Dismiss a potentially throwing guard before exception unwinding
+            reaches it. A second escaping exception causes std::terminate().
+   */
+   ~ScopeExit() noexcept(HasNoexcept) {
       if (uActive) { aFn(); }
       }
 
@@ -88,10 +100,12 @@ private:
    \details Creates a \c ScopeExit without explicitly specifying the functor type.
    \tparam func_ty Deduced callable type
    \param aFn Callable executed at scope exit
-   \returns ScopeExit<TFn>
+   \returns ScopeExit<std::decay_t<func_ty>>
+   \throw Any exception from construction of the stored callable.
 */
-template <typename func_ty> requires std::invocable<func_ty>
-auto makeScopeExit(func_ty&& aFn) {
+template <typename func_ty> requires std::invocable<std::decay_t<func_ty>&>
+ScopeExit<std::decay_t<func_ty>> makeScopeExit(func_ty&& aFn)
+   noexcept(noexcept(ScopeExit<std::decay_t<func_ty>>{std::forward<func_ty>(aFn)})) {
    using TDecayed = std::decay_t<func_ty>;
    return ScopeExit<TDecayed>{std::forward<func_ty>(aFn)};
    }
