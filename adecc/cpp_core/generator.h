@@ -20,8 +20,8 @@ This header follows the architecture described by Volker Hillmann in
 
 \see ARCHITECTURE.md#source-transformation-and-sink
 
-\version 1.0
-\date 26.09.2026
+\version 1.1
+\date 07.12.2026
 \author Volker Hillmann (adecc Systemhaus GmbH)
 
 \copyright Copyright © 2021 - 2026 adecc Systemhaus GmbH
@@ -47,8 +47,27 @@ license from adecc Systemhaus GmbH.
 #include <utility>
 #include <stop_token>
 #include <cstdint>
+#include <optional>
+#include <memory>
+#include <stdexcept>
+#include <iterator>
 
 namespace adecc {
+
+   namespace generator_detail {
+      /**
+      \brief Selects consuming access, with copy fallback.
+      \details Ordinary iterator access remains non-consuming. Use iter_move or as_rvalue to transfer ownership.
+      \tparam ty Buffered value type.
+      \param aValue Buffered value.
+      \returns Rvalue reference if constructible from an rvalue, otherwise const lvalue reference.
+      */
+      template<class ty>
+      constexpr decltype(auto) Transfer(ty& aValue) noexcept {
+         if constexpr(std::is_move_constructible_v<ty>) return std::move(aValue);
+         else return std::as_const(aValue);
+         }
+      }
 
    template <typename ty>
    class SimpleGenerator {
@@ -58,6 +77,7 @@ namespace adecc {
 
          std::optional<ty>        current_;
          std::exception_ptr      error_;
+         bool started_{ false };
 
          // Required: creates the generator object for the caller
          SimpleGenerator get_return_object() noexcept {
@@ -71,10 +91,19 @@ namespace adecc {
          void return_void() noexcept {}
 
          // Value transfer: buffer ty by value
-         std::suspend_always yield_value(ty value) noexcept(std::is_nothrow_move_constructible_v<ty>) {
-            current_.emplace(std::move(value));
+         template<class U>
+            requires (std::is_constructible_v<ty, U&&> ||
+                      std::is_constructible_v<ty, std::remove_reference_t<U> const&>)
+         std::suspend_always yield_value(U&& aValue)
+            noexcept(std::is_constructible_v<ty, U&&>
+               ? std::is_nothrow_constructible_v<ty, U&&>
+               : std::is_nothrow_constructible_v<ty, std::remove_reference_t<U> const&>) {
+            if constexpr(std::is_constructible_v<ty, U&&>)
+               current_.emplace(std::forward<U>(aValue));
+            else
+               current_.emplace(std::as_const(aValue));
             return {};
-         }
+            }
 
          // Store exceptions in the promise and rethrow them later
          void unhandled_exception() noexcept { error_ = std::current_exception(); }
@@ -118,18 +147,22 @@ namespace adecc {
 
          // Dereference returns a reference to the buffered value
          value_type& operator*() const {
-            rethrow_if_failed_();
-            return *(h_.promise().current_);
+            check_ok_();
+            return *h_.promise().current_;
          }
 
          value_type* operator->() const {
-            rethrow_if_failed_();
-            return std::addressof(*(h_.promise().current_));
+            return std::addressof(operator*());
          }
+
+         /** \brief Provides consuming access through the ranges customization point. */
+         friend decltype(auto) iter_move(iterator const& aIter) {
+            return generator_detail::Transfer(*aIter);
+            }
 
          // ++ advances to the next yield position
          iterator& operator++() {
-            rethrow_if_failed_();
+            check_ok_();
             h_.promise().current_.reset();
             if (!h_.done()) {
                h_.resume();
@@ -146,14 +179,21 @@ namespace adecc {
       private:
          void advance_() {
             if (!h_) return;
-            if (!h_.done()) {
-               h_.resume();
+            if (!h_.promise().started_) {
+               h_.promise().started_ = true;
+               if (!h_.done()) h_.resume();
             }
             if (h_.done()) {
                rethrow_if_failed_();
                h_ = nullptr;
             }
          }
+
+         void check_ok_() const {
+            if (!h_ || h_.done()) throw std::logic_error("Generator: invalid iterator");
+            rethrow_if_failed_();
+            if (!h_.promise().current_) throw std::logic_error("Generator: no current value");
+            }
 
          void rethrow_if_failed_() const {
             if (!h_) return;
@@ -173,20 +213,24 @@ namespace adecc {
       }
 
       // Manuelles Ziehen (optional)
-      bool next(ty& out) {
+      bool next(ty& out)
+         requires (std::is_move_assignable_v<ty> || std::is_copy_assignable_v<ty>) {
          if (!h_) return false;
          auto& p = h_.promise();
+         p.started_ = true;
          p.current_.reset();
          if (!h_.done()) h_.resume();
-         if (h_.done()) {
-            if (p.error_) std::rethrow_exception(p.error_);
-            h_ = nullptr;
-            return false;
-         }
          if (p.error_) std::rethrow_exception(p.error_);
-         out = std::move(*(p.current_));
+         if (h_.done()) {
+            destroy_();
+            return false;
+            }
+         if constexpr(std::is_move_assignable_v<ty>)
+            out = std::move(*p.current_);
+         else
+            out = std::as_const(*p.current_);
          return true;
-      }
+         }
 
    private:
       void destroy_() noexcept {
@@ -220,12 +264,18 @@ namespace adecc {
          void unhandled_exception() noexcept { error_ = std::current_exception(); }
 
          template<class U>
-            requires std::constructible_from<ty, U&&>
-         std::suspend_always yield_value(U&& v) noexcept(std::is_nothrow_constructible_v<ty, U&&>) {
-            current_.reset();
-            current_.emplace(std::forward<U>(v));
+            requires (std::is_constructible_v<ty, U&&> ||
+                      std::is_constructible_v<ty, std::remove_reference_t<U> const&>)
+         std::suspend_always yield_value(U&& aValue)
+            noexcept(std::is_constructible_v<ty, U&&>
+               ? std::is_nothrow_constructible_v<ty, U&&>
+               : std::is_nothrow_constructible_v<ty, std::remove_reference_t<U> const&>) {
+            if constexpr(std::is_constructible_v<ty, U&&>)
+               current_.emplace(std::forward<U>(aValue));
+            else
+               current_.emplace(std::as_const(aValue));
             return {};
-         }
+            }
 
          void rethrow_if_error() {
             if (error_) {
@@ -256,6 +306,12 @@ namespace adecc {
             return std::addressof(operator*());
          }
 
+         /** \brief Provides consuming access without changing ordinary const dereference. */
+         friend decltype(auto) iter_move(iterator const& aIter) {
+            aIter.check_ok_();
+            return generator_detail::Transfer(aIter.h_.promise().current_.value());
+            }
+
          iterator& operator++() {
             check_ok_();
             h_.promise().current_.reset();
@@ -280,15 +336,14 @@ namespace adecc {
                h_.promise().started_ = true;
                if (!h_.done())
                   h_.resume();
-               if (h_.done()) {
-                  // Completed immediately at the beginning (or an exception occurred)
-                  h_.promise().rethrow_if_error();
-                  h_ = nullptr;
-               }
+            }
+            if (h_.done()) {
+               h_.promise().rethrow_if_error();
+               h_ = nullptr;
             }
          }
          void check_ok_() const {
-            if (!h_) throw std::logic_error("Generator: invalid iterator");
+            if (!h_ || h_.done()) throw std::logic_error("Generator: invalid iterator");
             // Propagate an exception only when the value is accessed
             if (h_.promise().error_) const_cast<promise_type&>(h_.promise()).rethrow_if_error();
          }
