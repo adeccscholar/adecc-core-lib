@@ -1,10 +1,10 @@
 #pragma once
 
-#include "delphi_concepts.h"
-#include "delphi_UI_core.h"
-#include "delphi_memo_as_stream.h"
+#include <adecc\Delphi_Tools\delphi_concepts.h>
+#include <adecc\Delphi_Tools\delphi_UI_core.h>
+#include <adecc\Delphi_Tools\delphi_memo_as_stream.h>
 
-#include "stream_redirect.h"
+#include <adecc\cpp_core\stream_redirect.h>
 
 #include <ostream>
 #include <streambuf>

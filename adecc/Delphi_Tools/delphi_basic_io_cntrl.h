@@ -1,12 +1,12 @@
 #pragma once
 
-#include "delphi_concepts.h"
-#include "delphi_ui_auto_stream.h"
-#include "delphi_waitcursor.h"
-#include "delphi_form_support.h"
+#include <adecc\Delphi_Tools\delphi_concepts.h>
+#include <adecc\Delphi_Tools\delphi_ui_auto_stream.h>
+#include <adecc\Delphi_Tools\delphi_waitcursor.h>
+#include <adecc\Delphi_Tools\delphi_form_support.h>
 
-#include "stream_redirect.h"
-#include "scope.h"
+#include <adecc\cpp_core\stream_redirect.h>
+#include <adecc\cpp_core\scope.h>
 
 #include <ostream>
 #include <string>
@@ -65,8 +65,9 @@ struct IOCntrl : public TFormGuard<form_ty, false> {
       my_time.reset();
       }
 
+
    template <typename func_ty, typename... Args> requires std::invocable<func_ty, Args...>
-   constexpr decltype(auto) invoke(func_ty && aFn, Args &&... aArgs) noexcept(std::is_nothrow_invocable_v<func_ty, Args...>) {
+   decltype(auto) invoke(func_ty&& aFn, Args&&... aArgs) noexcept(std::is_nothrow_invocable_v<func_ty, Args...>) {
       using result_ty = std::invoke_result_t<func_ty, Args...>;
       my_cout->aBuf.ClearAll();
       my_cout->aBuf.BeginUpdate();
