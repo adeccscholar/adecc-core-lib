@@ -192,12 +192,14 @@ namespace adecc {
             }
          else {
             using B = std::remove_cvref_t<std::tuple_element_t<uBinding, bindings_ty>>;
-            using payload_ty = decltype((std::declval<B&>().thePayload));
+            using binding_ref_ty = std::add_lvalue_reference_t<std::remove_reference_t<
+               std::tuple_element_t<uBinding, bindings_ty>>>;
+            using payload_ty = decltype((std::declval<binding_ref_ty>().thePayload));
             if constexpr(B::kind == Kind::initial) {
                return std::default_initializable<to_ty>;
                }
             else if constexpr(B::kind == Kind::value) {
-               return transferable<decltype(std::as_const(std::declval<B&>().thePayload)), to_ty>;
+               return transferable<decltype(std::as_const(std::declval<binding_ref_ty>().thePayload)), to_ty>;
                }
             else if constexpr(B::kind == Kind::source) {
                return transferable<source_arg_ty<P, B::sources[0], source_ty>, to_ty>;
@@ -222,11 +224,12 @@ namespace adecc {
             std::tuple_size_v<typename from_list_ty::type_list>,
             std::tuple_size_v<typename to_list_ty::type_list>, bindings_ty...>();
          if constexpr(!P.boValid) return false;
-         else return []<std::size_t... To>(std::index_sequence<To...>) {
-            return (ValidPosition<P, To,
+         else return []<auto aPlan, std::size_t... To>(std::index_sequence<To...>) {
+            return (ValidPosition<aPlan, To,
                std::tuple_element_t<To, typename to_list_ty::type_list>,
                source_ty, std::tuple<bindings_ty...>>() && ...);
-            }(std::make_index_sequence<std::tuple_size_v<typename to_list_ty::type_list>>{});
+            }.template operator()<P>(std::make_index_sequence<
+               std::tuple_size_v<typename to_list_ty::type_list>>{});
          }
 
       template<auto P, typename to_ty, typename fn_ty, typename source_ty,
