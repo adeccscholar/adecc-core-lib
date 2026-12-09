@@ -164,7 +164,7 @@ namespace adecc {
          requires std::same_as<typename std::remove_cvref_t<map_ty>::key_type, key_ty>;
          requires std::same_as<typename std::remove_cvref_t<map_ty>::mapped_type, to_ty>;
          { theMap.find(theKey) == theMap.end() } -> std::convertible_to<bool>;
-         requires std::constructible_from<to_ty, decltype(theMap.find(theKey)->second)&>;
+         requires std::constructible_from<to_ty, decltype((theMap.find(theKey)->second))>;
          };
 
       template<typename fn_ty, typename to_ty, typename... args_ty>
