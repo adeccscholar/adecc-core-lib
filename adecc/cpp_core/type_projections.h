@@ -8,7 +8,7 @@
 \brief Statically checked structural projections of defined type lists.
 \details Independent of type_transformations.h. Each destination must be explicitly bound exactly once.
    Unreferenced source positions are ignored; source positions may be reused.
-\version 1.1
+\version 1.2
 \date 09.12.2026
 \author Volker Hillmann (adecc Systemhaus GmbH)
 */
@@ -66,46 +66,72 @@ namespace adecc {
          std::array<std::size_t, N> arrUses{};
          };
 
-      /** \brief Resolves structural operations without runtime state.
+      /**
+      \brief Counts source dependencies and validates their indices.
+      \details Repeated indices are counted independently.
+      \tparam N Source arity.
+      \tparam K Number of source dependencies.
+      \param arrUses Source usage counters.
+      \param arrSources Source indices of a binding.
+      \returns False if a source index is out of range; otherwise true.
+      \throw Nothing.
+      */
+      template<std::size_t N, std::size_t K>
+      constexpr bool CountSources(std::array<std::size_t, N>& arrUses,
+                                  std::array<std::size_t, K> const& arrSources) {
+         for(std::size_t uSource : arrSources) {
+            if(uSource >= N) {
+               return false;
+               }
+            ++arrUses[uSource];
+            }
+         return true;
+         }
+
+      /**
+      \brief Resolves structural operations without runtime state.
       \details Every destination has exactly one binding. Unreferenced sources
          are ignored and repeated source dependencies are counted.
       \tparam N Source arity.
       \tparam M Destination arity.
       \tparam bindings_ty Binding types.
       \returns The resolved plan and its validity.
+      \throw Nothing.
       */
       template<std::size_t N, std::size_t M, binding... bindings_ty>
       consteval Plan<N, M> MakePlan() {
-         Plan<N, M> aPlan;
+         Plan<N, M> aPlan{};
          aPlan.arrBindings.fill(npos);
+
          if constexpr(sizeof...(bindings_ty) != M) {
             aPlan.boValid = false;
             return aPlan;
             }
 
-         std::size_t uBinding{};
-         auto fnRegister = [&]<typename binding_ty>() {
-            using B = std::remove_cvref_t<binding_ty>;
-            if(B::target >= M || aPlan.arrBindings[B::target] != npos) {
+         constexpr std::array<std::size_t, sizeof...(bindings_ty)>
+            arrTargets{std::remove_cvref_t<bindings_ty>::target...};
+
+         for(std::size_t uIndex = 0; uIndex < arrTargets.size(); ++uIndex) {
+            std::size_t const uTarget = arrTargets[uIndex];
+
+            if(uTarget >= M) {
                aPlan.boValid = false;
-               return;
+               return aPlan;
                }
 
-            for(auto uSource : B::sources) {
-               if(uSource >= N) {
-                  aPlan.boValid = false;
-                  return;
-                  }
+            if(aPlan.arrBindings[uTarget] != npos) {
+               aPlan.boValid = false;
+               return aPlan;
                }
 
-            aPlan.arrBindings[B::target] = uBinding++;
-            for(auto uSource : B::sources) ++aPlan.arrUses[uSource];
-            };
-         (fnRegister.template operator()<bindings_ty>(), ...);
-
-         for(auto uPosition : aPlan.arrBindings) {
-            if(uPosition == npos) aPlan.boValid = false;
+            aPlan.arrBindings[uTarget] = uIndex;
             }
+
+         aPlan.boValid = (
+            CountSources(
+               aPlan.arrUses,
+               std::remove_cvref_t<bindings_ty>::sources) && ...);
+
          return aPlan;
          }
 
