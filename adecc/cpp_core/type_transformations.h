@@ -10,8 +10,8 @@
 \details
 Defines Value to Value transformations for type lists.
 
-\version 1.0
-\date 11.10.2026
+\version 1.1
+\date 09.12.2026
 \author Volker Hillmann (adecc Systemhaus GmbH)
 
 \copyright Copyright © 2021 - 2026 adecc Systemhaus GmbH
@@ -37,6 +37,9 @@ license from adecc Systemhaus GmbH.
 #include <functional>
 #include <format>
 #include <map>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <stdexcept>
 #include <tuple>
 #include <type_traits>
@@ -70,6 +73,60 @@ namespace adecc {
          requires { requires std::same_as<std::invoke_result_t<mapping_ty, key_ty const&>, value_ty>; }
       );
 
+   namespace detail {
+
+      /**
+      \brief Looks up a mapping key with optional tuple position diagnostics.
+      \details Formats the key when supported without restricting mapping key types.
+      \tparam key_ty Key type.
+      \tparam value_ty Mapped value type.
+      \tparam mapping_ty Mapping or callable type.
+      \param theMapping Mapping or callable.
+      \param theKey Lookup key.
+      \param optIndex Zero-based tuple position, if known.
+      \returns The mapped value.
+      \throw std::out_of_range If the key is absent from the map.
+      \throw ... Exceptions from the mapping, formatting or result construction.
+      */
+      template<typename key_ty, typename value_ty, typename mapping_ty>
+         requires key_value_mapping<mapping_ty, key_ty, value_ty>
+      value_ty GetMappedValue(mapping_ty&& theMapping, key_ty const& theKey,
+                              std::optional<std::size_t> const optIndex) {
+         if constexpr (requires { theMapping.find(theKey); theMapping.end(); }) {
+            auto it = theMapping.find(theKey);
+            if (it == theMapping.end()) {
+               std::string strKey;
+               if constexpr (std::same_as<key_ty, std::string> ||
+                             std::same_as<key_ty, std::string_view>) {
+                  strKey = std::format("{:?}", theKey);
+                  }
+               else if constexpr (std::formattable<key_ty const&, char>) {
+                  strKey = std::format("{}", theKey);
+                  }
+               else if constexpr (std::is_enum_v<key_ty>) {
+                  strKey = std::format("{}", static_cast<std::underlying_type_t<key_ty>>(theKey));
+                  }
+               else {
+                  strKey = "<unformattable>";
+                  }
+
+               if (optIndex) {
+                  throw std::out_of_range(std::format(
+                     "GetValue: key not found at tuple index {} (element {}), key={}",
+                     *optIndex, *optIndex + 1, strKey));
+                  }
+
+               throw std::out_of_range(std::format("GetValue: key not found, key={}", strKey));
+               }
+            return it->second;
+            }
+         else {
+            return std::invoke(std::forward<mapping_ty>(theMapping), theKey);
+            }
+         }
+
+      }
+
    /**
    \brief Gets a value from a mapping or callable.
    \details Looks up the key with find or invokes the callable.
@@ -86,16 +143,8 @@ namespace adecc {
    template<typename key_ty, typename value_ty, typename mapping_ty>
       requires key_value_mapping<mapping_ty, key_ty, value_ty>
    value_ty GetValue(mapping_ty&& theMapping, key_ty const& theKey) {
-      if constexpr (requires { theMapping.find(theKey); theMapping.end(); }) {
-         auto it = theMapping.find(theKey);
-         if (it == theMapping.end()) {
-            throw std::out_of_range("GetValue: key not found");
-            }
-         return it->second;
-         }
-      else {
-         return std::invoke(std::forward<mapping_ty>(theMapping), theKey);
-         }
+      return detail::GetMappedValue<key_ty, value_ty>(
+         std::forward<mapping_ty>(theMapping), theKey, std::nullopt);
       }
 
    template<defined_type_list_ty list_ty, std::size_t I>
@@ -204,7 +253,7 @@ namespace adecc {
          if constexpr (has_mapping_v<I, binding_ty...>) {
             constexpr std::size_t uPosition = MappingPosition<I, binding_ty...>();
             auto&& theMapping = std::get<uPosition>(theBindings).theMapping;
-            return GetValue<from_ty, to_ty>(theMapping, theValue);
+            return GetMappedValue<from_ty, to_ty>(theMapping, theValue, I);
             }
          else if constexpr (std::same_as<from_ty, to_ty> &&
             std::constructible_from<to_ty, decltype(theValue)>) {
