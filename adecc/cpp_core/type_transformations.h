@@ -112,8 +112,7 @@ namespace adecc {
 
                if (optIndex) {
                   throw std::out_of_range(std::format(
-                     "GetValue: key not found at tuple index {} (element {}), key={}",
-                     *optIndex, *optIndex + 1, strKey));
+                     "GetValue: key not found at tuple index {}, key={}", *optIndex, strKey));
                   }
 
                throw std::out_of_range(std::format("GetValue: key not found, key={}", strKey));
