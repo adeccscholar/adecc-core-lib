@@ -6,9 +6,9 @@
 /**
 \file type_projections.h
 \brief Statically checked structural projections of defined type lists.
-\details Independent of type_transformations.h. Explicit destinations are
-   resolved first; remaining source positions fill remaining destinations in order.
-\version 1.0
+\details Independent of type_transformations.h. Each destination must be explicitly bound exactly once.
+   Unreferenced source positions are ignored; source positions may be reused.
+\version 1.1
 \date 09.12.2026
 \author Volker Hillmann (adecc Systemhaus GmbH)
 */
@@ -30,7 +30,7 @@
 
 namespace adecc {
    namespace projection_detail {
-      enum class Kind { drop, source, mapping, value, initial, compute };
+      enum class Kind { source, mapping, value, initial, compute };
       inline constexpr std::size_t npos = static_cast<std::size_t>(-1);
       struct Empty {};
 
@@ -63,14 +63,12 @@ namespace adecc {
       struct Plan {
          bool boValid{true};
          std::array<std::size_t, M> arrBindings{};
-         std::array<std::size_t, M> arrSources{};
          std::array<std::size_t, N> arrUses{};
          };
 
       /** \brief Resolves structural operations without runtime state.
-      \details Explicit source and mapping bindings remove their source from
-         implicit transfer. Compute dependencies do not. Dropped sources remain
-         available for explicit bindings. All remaining sources must be used.
+      \details Every destination has exactly one binding. Unreferenced sources
+         are ignored and repeated source dependencies are counted.
       \tparam N Source arity.
       \tparam M Destination arity.
       \tparam bindings_ty Binding types.
@@ -80,12 +78,19 @@ namespace adecc {
       consteval Plan<N, M> MakePlan() {
          Plan<N, M> aPlan;
          aPlan.arrBindings.fill(npos);
-         aPlan.arrSources.fill(npos);
-         std::array<bool, N> arrExcluded{};
-         std::size_t uBinding{};
+         if constexpr(sizeof...(bindings_ty) != M) {
+            aPlan.boValid = false;
+            return aPlan;
+            }
 
+         std::size_t uBinding{};
          auto fnRegister = [&]<typename binding_ty>() {
             using B = std::remove_cvref_t<binding_ty>;
+            if(B::target >= M || aPlan.arrBindings[B::target] != npos) {
+               aPlan.boValid = false;
+               return;
+               }
+
             for(auto uSource : B::sources) {
                if(uSource >= N) {
                   aPlan.boValid = false;
@@ -93,38 +98,14 @@ namespace adecc {
                   }
                }
 
-            if constexpr(B::kind == Kind::drop) {
-               for(auto uSource : B::sources) arrExcluded[uSource] = true;
-               }
-            else {
-               if(B::target >= M || aPlan.arrBindings[B::target] != npos) {
-                  aPlan.boValid = false;
-                  return;
-                  }
-               aPlan.arrBindings[B::target] = uBinding;
-               for(auto uSource : B::sources) ++aPlan.arrUses[uSource];
-               if constexpr(B::kind == Kind::source || B::kind == Kind::mapping) {
-                  arrExcluded[B::sources[0]] = true;
-                  }
-               }
-            ++uBinding;
+            aPlan.arrBindings[B::target] = uBinding++;
+            for(auto uSource : B::sources) ++aPlan.arrUses[uSource];
             };
          (fnRegister.template operator()<bindings_ty>(), ...);
-         if(!aPlan.boValid) return aPlan;
 
-         std::size_t uSource{};
-         for(std::size_t uTarget{}; uTarget < M; ++uTarget) {
-            if(aPlan.arrBindings[uTarget] != npos) continue;
-            while(uSource < N && arrExcluded[uSource]) ++uSource;
-            if(uSource == N) {
-               aPlan.boValid = false;
-               return aPlan;
-               }
-            aPlan.arrSources[uTarget] = uSource;
-            ++aPlan.arrUses[uSource++];
+         for(auto uPosition : aPlan.arrBindings) {
+            if(uPosition == npos) aPlan.boValid = false;
             }
-         while(uSource < N && arrExcluded[uSource]) ++uSource;
-         aPlan.boValid = (uSource == N);
          return aPlan;
          }
 
@@ -187,33 +168,28 @@ namespace adecc {
                typename bindings_ty>
       consteval bool ValidPosition() {
          constexpr auto uBinding = P.arrBindings[To];
-         if constexpr(uBinding == npos) {
-            return transferable<source_arg_ty<P, P.arrSources[To], source_ty>, to_ty>;
+         using B = std::remove_cvref_t<std::tuple_element_t<uBinding, bindings_ty>>;
+         using binding_ref_ty = std::add_lvalue_reference_t<std::remove_reference_t<
+            std::tuple_element_t<uBinding, bindings_ty>>>;
+         using payload_ty = decltype((std::declval<binding_ref_ty>().thePayload));
+         if constexpr(B::kind == Kind::initial) {
+            return std::default_initializable<to_ty>;
+            }
+         else if constexpr(B::kind == Kind::value) {
+            return transferable<decltype(std::as_const(std::declval<binding_ref_ty>().thePayload)), to_ty>;
+            }
+         else if constexpr(B::kind == Kind::source) {
+            return transferable<source_arg_ty<P, B::sources[0], source_ty>, to_ty>;
+            }
+         else if constexpr(B::kind == Kind::mapping) {
+            using key_ty = std::remove_cvref_t<source_arg_ty<P, B::sources[0], source_ty>>;
+            return associative_mapping<payload_ty, key_ty, to_ty> ||
+                   computable<payload_ty, to_ty, key_ty const&>;
             }
          else {
-            using B = std::remove_cvref_t<std::tuple_element_t<uBinding, bindings_ty>>;
-            using binding_ref_ty = std::add_lvalue_reference_t<std::remove_reference_t<
-               std::tuple_element_t<uBinding, bindings_ty>>>;
-            using payload_ty = decltype((std::declval<binding_ref_ty>().thePayload));
-            if constexpr(B::kind == Kind::initial) {
-               return std::default_initializable<to_ty>;
-               }
-            else if constexpr(B::kind == Kind::value) {
-               return transferable<decltype(std::as_const(std::declval<binding_ref_ty>().thePayload)), to_ty>;
-               }
-            else if constexpr(B::kind == Kind::source) {
-               return transferable<source_arg_ty<P, B::sources[0], source_ty>, to_ty>;
-               }
-            else if constexpr(B::kind == Kind::mapping) {
-               using key_ty = std::remove_cvref_t<source_arg_ty<P, B::sources[0], source_ty>>;
-               return associative_mapping<payload_ty, key_ty, to_ty> ||
-                      computable<payload_ty, to_ty, key_ty const&>;
-               }
-            else {
-               return []<std::size_t... From>(std::index_sequence<From...>) {
-                  return computable<payload_ty, to_ty, source_arg_ty<P, From, source_ty>...>;
-                  }(typename B::source_indices{});
-               }
+            return []<std::size_t... From>(std::index_sequence<From...>) {
+               return computable<payload_ty, to_ty, source_arg_ty<P, From, source_ty>...>;
+               }(typename B::source_indices{});
             }
          }
 
@@ -244,44 +220,38 @@ namespace adecc {
                typename bindings_ty>
       constexpr to_ty ProjectPosition(source_ty&& theSource, bindings_ty& theBindings) {
          constexpr auto uBinding = P.arrBindings[To];
-         if constexpr(uBinding == npos) {
-            return Transfer<to_ty>(ReadSource<P, P.arrSources[To]>(
+         auto& aBinding = std::get<uBinding>(theBindings);
+         using B = std::remove_cvref_t<decltype(aBinding)>;
+         if constexpr(B::kind == Kind::initial) {
+            return to_ty{};
+            }
+         else if constexpr(B::kind == Kind::value) {
+            return Transfer<to_ty>(std::as_const(aBinding.thePayload));
+            }
+         else if constexpr(B::kind == Kind::source) {
+            return Transfer<to_ty>(ReadSource<P, B::sources[0]>(
                std::forward<source_ty>(theSource)));
             }
-         else {
-            auto& aBinding = std::get<uBinding>(theBindings);
-            using B = std::remove_cvref_t<decltype(aBinding)>;
-            if constexpr(B::kind == Kind::initial) {
-               return to_ty{};
-               }
-            else if constexpr(B::kind == Kind::value) {
-               return Transfer<to_ty>(std::as_const(aBinding.thePayload));
-               }
-            else if constexpr(B::kind == Kind::source) {
-               return Transfer<to_ty>(ReadSource<P, B::sources[0]>(
-                  std::forward<source_ty>(theSource)));
-               }
-            else if constexpr(B::kind == Kind::mapping) {
-               auto const& theKey = std::get<B::sources[0]>(theSource);
-               auto& theMapping = aBinding.thePayload;
-               using key_ty = std::remove_cvref_t<decltype(theKey)>;
-               if constexpr(associative_mapping<decltype(theMapping), key_ty, to_ty>) {
-                  auto aIter = theMapping.find(theKey);
-                  if(aIter == theMapping.end()) {
-                     throw std::out_of_range(std::format(
-                        "Projection: key not found at source index {}, target index {}, key={}",
-                        B::sources[0], To, FormatKey(theKey)));
-                     }
-                  return to_ty(aIter->second);
+         else if constexpr(B::kind == Kind::mapping) {
+            auto const& theKey = std::get<B::sources[0]>(theSource);
+            auto& theMapping = aBinding.thePayload;
+            using key_ty = std::remove_cvref_t<decltype(theKey)>;
+            if constexpr(associative_mapping<decltype(theMapping), key_ty, to_ty>) {
+               auto aIter = theMapping.find(theKey);
+               if(aIter == theMapping.end()) {
+                  throw std::out_of_range(std::format(
+                     "Projection: key not found at source index {}, target index {}, key={}",
+                     B::sources[0], To, FormatKey(theKey)));
                   }
-               else {
-                  return Transfer<to_ty>(std::invoke(theMapping, theKey));
-                  }
+               return to_ty(aIter->second);
                }
             else {
-               return Compute<P, to_ty>(aBinding.thePayload,
-                  std::forward<source_ty>(theSource), typename B::source_indices{});
+               return Transfer<to_ty>(std::invoke(theMapping, theKey));
                }
+            }
+         else {
+            return Compute<P, to_ty>(aBinding.thePayload,
+               std::forward<source_ty>(theSource), typename B::source_indices{});
             }
          }
 
@@ -295,16 +265,6 @@ namespace adecc {
       }
 
    namespace projection {
-      /** \brief Excludes source positions from implicit transfer.
-      \tparam From Original source indices.
-      \returns Structural binding.
-      */
-      template<std::size_t... From>
-      constexpr projection_detail::Binding<projection_detail::Kind::drop,
-         projection_detail::npos, projection_detail::Empty, From...> DropSource() {
-         return {};
-         }
-
       /** \brief Transfers a source position to an explicit destination.
       \tparam From Source index.
       \tparam To Destination index.
@@ -366,7 +326,8 @@ namespace adecc {
       }
 
    /** \brief Projects a source tuple into a different destination structure.
-   \details Resolves the structural plan at compile time. Repeated source
+   \details Requires exactly one explicit binding per destination. Unused sources
+      are ignored. Resolves the structural plan at compile time. Repeated source
       positions are read as const references; uniquely used positions retain
       the source value category. BindValue is always non-consuming.
    \tparam from_list_ty Source type list.
