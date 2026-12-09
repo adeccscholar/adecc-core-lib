@@ -48,16 +48,6 @@ license from adecc Systemhaus GmbH.
 
 namespace adecc {
 
-   /**
-   \brief Tests whether a type provides the requested key/value mapping.
-   \details Accepts associative maps with compatible find/end operations
-      or a callable returning exactly the requested value type.
-   \tparam mapping_ty Candidate mapping type.
-   \tparam key_ty Key type.
-   \tparam value_ty Value type.
-   \returns True for a compatible mapping or callable.
-   \throw Nothing; this is a compile-time constraint.
-   */
    template<typename mapping_ty, typename key_ty, typename value_ty>
    concept key_value_mapping = (
       requires(std::remove_cvref_t<mapping_ty> const& theMap, key_ty const& theKey) {
@@ -75,19 +65,6 @@ namespace adecc {
 
    namespace detail {
 
-      /**
-      \brief Looks up a mapping key with optional tuple position diagnostics.
-      \details Formats the key when supported without restricting mapping key types.
-      \tparam key_ty Key type.
-      \tparam value_ty Mapped value type.
-      \tparam mapping_ty Mapping or callable type.
-      \param theMapping Mapping or callable.
-      \param theKey Lookup key.
-      \param optIndex Zero-based tuple position, if known.
-      \returns The mapped value.
-      \throw std::out_of_range If the key is absent from the map.
-      \throw ... Exceptions from the mapping, formatting or result construction.
-      */
       template<typename key_ty, typename value_ty, typename mapping_ty>
          requires key_value_mapping<mapping_ty, key_ty, value_ty>
       value_ty GetMappedValue(mapping_ty&& theMapping, key_ty const& theKey,
@@ -126,18 +103,6 @@ namespace adecc {
 
       }
 
-   /**
-   \brief Gets a value from a mapping or callable.
-   \details Looks up the key with find or invokes the callable.
-   \tparam key_ty Key type.
-   \tparam value_ty Value type.
-   \tparam mapping_ty Mapping or callable type.
-   \param theMapping Mapping or callable.
-   \param theKey Lookup key.
-   \returns The mapped value.
-   \throw std::out_of_range If the key is absent from a map.
-   \throw ... Exceptions raised by a callable or result construction.
-   */
    
    template<typename key_ty, typename value_ty, typename mapping_ty>
       requires key_value_mapping<mapping_ty, key_ty, value_ty>
@@ -149,16 +114,7 @@ namespace adecc {
    template<defined_type_list_ty list_ty, std::size_t I>
    using defined_type_at_t = std::tuple_element_t<I, typename list_ty::type_list>;
 
-   /**
-   \brief Binds an index to a statically validated mapping.
-   \details Key and value types are extracted from the type lists.
-   \tparam I Index in both lists.
-   \tparam from_list_ty Source type list.
-   \tparam to_list_ty Destination type list.
-   \tparam mapping_ty Mapping or callable storage type.
-   \returns A mapping descriptor type.
-   \throw Nothing; invalid bindings are rejected during compilation.
-   */
+
    template<std::size_t I, defined_type_list_ty from_list_ty, defined_type_list_ty to_list_ty, typename mapping_ty>
       requires (I < std::tuple_size_v<typename from_list_ty::type_list> &&
                 I < std::tuple_size_v<typename to_list_ty::type_list> &&
@@ -170,17 +126,6 @@ namespace adecc {
       mapping_ty theMapping;
       };
 
-   /**
-   \brief Constructs a checked indexed mapping.
-   \details Preserves references to lvalue mappings and owns rvalue mappings.
-   \tparam I Index in both lists.
-   \tparam from_list_ty Source type list.
-   \tparam to_list_ty Target type list.
-   \tparam mapping_ty Deduced mapping type.
-   \param theMapping Mapping object or callable.
-   \returns A constrained index/mapping binding.
-   \throw ... Exceptions during mapping construction.
-   */
    template<std::size_t I, typename from_list_ty, typename to_list_ty, typename mapping_ty>
       requires requires { typename indexed_mapping<I, from_list_ty, to_list_ty, mapping_ty>; }
    constexpr auto BindMapping(mapping_ty&& theMapping) -> 
@@ -287,23 +232,6 @@ namespace adecc {
 
       }
 
-   /**
-   \brief Transforms tuple elements using optional index-specific mappings.
-   \details Explicit mappings take precedence. Otherwise equal types are
-      forwarded and remaining values use adecc::ConvertTo.
-   \tparam from_list_ty Source type list.
-   \tparam to_list_ty Destination type list.
-   \tparam source_ty Source tuple reference type.
-   \tparam binding_ty Indexed mapping descriptor types.
-   \param theSource Source tuple.
-   \param theBindings Zero or more checked indexed mappings.
-   \returns Tuple of destination values.
-   \throw std::out_of_range If an indexed map lacks its key.
-   \throw ... Exceptions propagated by mappings and conversions.
-   \pre The source tuple matches the source type list.
-   \post The result has the destination type list's element types.
-   \note Mapping indices must be unique; unmapped positions require identity, Convertible or StdConvertible.
-   */
    template<defined_type_list_ty from_list_ty, defined_type_list_ty to_list_ty, typename source_ty, typename... binding_ty>
       requires (defined_type_list_row<from_list_ty, std::remove_cvref_t<source_ty>> &&
          detail::ValidTransformation<from_list_ty, to_list_ty, binding_ty...>())
