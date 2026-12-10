@@ -72,6 +72,39 @@ namespace adecc::db {
 
    using framework_result_ty = std::expected<bool, error_ty>;
 
+   /**
+   \brief Transaction isolation requested by the application.
+   \details backend_default preserves the physical backend's existing behavior.
+   */
+   enum class ETransactionIsolation {
+      backend_default,
+      read_uncommitted,
+      read_committed,
+      repeatable_read,
+      serializable
+      };
+
+   /**
+   \brief Transaction access mode requested by the application.
+   \details backend_default preserves the physical backend's existing behavior.
+   */
+   enum class ETransactionAccess {
+      backend_default,
+      read_only,
+      read_write
+      };
+
+   /**
+   \brief Optional physical backend capability for configurable transactions.
+   \details The original parameterless backend contract remains unchanged.
+   \tparam db_ty Physical database type.
+   */
+   template<typename db_ty>
+   concept has_transaction_options = requires(db_ty& theDatabase,
+      ETransactionIsolation aIsolation, ETransactionAccess aAccess) {
+      { theDatabase.BeginTransaction(aIsolation, aAccess) } -> std::same_as<framework_result_ty>;
+      };
+
    template <typename ty>
    using framework_get_ty = std::expected<std::optional<ty>, error_ty>;
 

@@ -738,11 +738,18 @@ namespace adecc {
          class TransactionScope {
          public:
             /**
-            \brief Starts a new transaction
-            \throw database_exception if \c BeginTransaction fails
+            \brief Starts a new transaction.
+            \details Default options preserve the backend's previous behavior.
+            \param aDb Database instance.
+            \param aIsolation Requested isolation level.
+            \param aAccess Requested access mode.
+            \throw database_exception If the transaction cannot be started or options are unsupported.
             */
-            explicit TransactionScope(logical_database& aDb) : pDb{ &aDb }, bActive{ true } {
-               if (auto ta = pDb->BeginTransaction(); !ta) {
+            explicit TransactionScope(logical_database& aDb,
+               ETransactionIsolation aIsolation = ETransactionIsolation::backend_default,
+               ETransactionAccess aAccess = ETransactionAccess::backend_default)
+               : pDb{ &aDb }, bActive{ true }, aIsolation_{ aIsolation }, aAccess_{ aAccess } {
+               if (auto ta = BeginConfigured_(); !ta) {
                   pDb = nullptr;
                   bActive = false;
 
@@ -767,16 +774,22 @@ namespace adecc {
             \details Does not call BeginTransaction in the constructor.
             \param aDb Database instance.
             \param adoptedActive Indicates whether a transaction is already active.
-            \note Useful for nested or externally controlled transactions.
+            \param aIsolation Isolation to use when continuing after a commit.
+            \param aAccess Access mode to use when continuing after a commit.
+            \note Adoption does not change or verify the active transaction's options.
             */
-            TransactionScope(logical_database& aDb, std::adopt_lock_t, bool adoptedActive) noexcept
-               : pDb{ &aDb }, bActive{ adoptedActive } {
+            TransactionScope(logical_database& aDb, std::adopt_lock_t, bool adoptedActive,
+               ETransactionIsolation aIsolation = ETransactionIsolation::backend_default,
+               ETransactionAccess aAccess = ETransactionAccess::backend_default) noexcept
+               : pDb{ &aDb }, bActive{ adoptedActive }, aIsolation_{ aIsolation }, aAccess_{ aAccess } {
                }
 
             TransactionScope(TransactionScope&& aOther) noexcept
                : pDb{ std::exchange(aOther.pDb, nullptr) }
                , bActive{ std::exchange(aOther.bActive, false) }
-               , bCommitted{ std::exchange(aOther.bCommitted, false) } {
+               , bCommitted{ std::exchange(aOther.bCommitted, false) }
+               , aIsolation_{ aOther.aIsolation_ }
+               , aAccess_{ aOther.aAccess_ } {
                }
 
             TransactionScope& operator=(TransactionScope&& aOther) noexcept {
@@ -786,6 +799,8 @@ namespace adecc {
                   pDb = std::exchange(aOther.pDb, nullptr);
                   bActive = std::exchange(aOther.bActive, false);
                   bCommitted = std::exchange(aOther.bCommitted, false);
+                  aIsolation_ = aOther.aIsolation_;
+                  aAccess_ = aOther.aAccess_;
                   }
 
                return *this;
@@ -800,6 +815,7 @@ namespace adecc {
                If \c boContinue is true, a new transaction is started immediately after a successful commit.
                If \c boContinue is false, the scope becomes inactive.
             \param boContinue Whether to start a new transaction after the commit.
+            \note A continued transaction uses the same requested options, but obtains a new snapshot.
             \throw database_exception if Commit or the subsequent BeginTransaction fails.
             */
             void Commit(bool const boContinue = true) {
@@ -824,7 +840,7 @@ namespace adecc {
                bActive = false;
 
                if (boContinue) {
-                  if (auto ta = pDb->BeginTransaction(); !ta) [[unlikely]] {
+                  if (auto ta = BeginConfigured_(); !ta) [[unlikely]] {
                      auto const& [info, msg, details] = ta.error();
                      throw database_exception(msg, pDb->GetServer(), pDb->GetInformation(), details);
                      }
@@ -863,6 +879,29 @@ namespace adecc {
                }
 
          private:
+            /**
+            \brief Starts a physical transaction using the stored options.
+            \details Legacy backends are accepted for default options only.
+            \returns Physical result or an explicit unsupported-options error.
+            \throw ... Exceptions propagated from the backend.
+            */
+            framework_result_ty BeginConfigured_() {
+               if(aIsolation_ == ETransactionIsolation::backend_default &&
+                  aAccess_ == ETransactionAccess::backend_default) {
+                  return pDb->BeginTransaction();
+                  }
+
+               if constexpr(has_transaction_options<db_ty>) {
+                  return pDb->BeginTransaction(aIsolation_, aAccess_);
+                  }
+               else {
+                  return std::unexpected(error_ty{
+                     {}, "Begin Transaction failed",
+                     "The physical database backend does not support configurable transaction options"
+                     });
+                  }
+               }
+
             void tryRollback_() noexcept {
                if (pDb && bActive && !bCommitted) {
                   (void)pDb->Rollback();
@@ -875,6 +914,8 @@ namespace adecc {
             logical_database* pDb{};
             bool bActive{ false };
             bool bCommitted{ false };
+            ETransactionIsolation aIsolation_{ ETransactionIsolation::backend_default };
+            ETransactionAccess aAccess_{ ETransactionAccess::backend_default };
             };
          // -- Konstruktion ---------------------------------------------------------
          logical_database() = default;
@@ -1039,7 +1080,11 @@ namespace adecc {
 
          // --- Transaction convenience API -------------------------------------------------
          /**
-         \brief Starts a transaction and returns the RAII guard
+         \brief Starts a transaction and returns the RAII guard.
+         \param aIsolation Requested isolation level; defaults to backend behavior.
+         \param aAccess Requested access mode; defaults to backend behavior.
+         \returns Move-only transaction scope.
+         \throw database_exception If starting the transaction fails.
          \details
             Typische Nutzung:
             \code
@@ -1048,16 +1093,25 @@ namespace adecc {
                tx.Commit();
             \endcode
          */
-         [[nodiscard]] TransactionScope Transaction() {
-            return TransactionScope{ *this };
+         [[nodiscard]] TransactionScope Transaction(
+            ETransactionIsolation aIsolation = ETransactionIsolation::backend_default,
+            ETransactionAccess aAccess = ETransactionAccess::backend_default) {
+            return TransactionScope{ *this, aIsolation, aAccess };
          }
 
          /**
          \brief Adopts an already active transaction context
          \details Does not begin a transaction; provides RAII protection for commit or automatic rollback.
+         \param active Whether a transaction is already active.
+         \param aIsolation Isolation to use for subsequent transactions.
+         \param aAccess Access mode to use for subsequent transactions.
+         \returns Move-only transaction scope.
+         \note The caller supplies options for continuation; adoption does not inspect the current transaction.
          */
-         [[nodiscard]] TransactionScope AdoptTransaction(bool active) noexcept {
-            return TransactionScope{ *this, std::adopt_lock, active };
+         [[nodiscard]] TransactionScope AdoptTransaction(bool active,
+            ETransactionIsolation aIsolation = ETransactionIsolation::backend_default,
+            ETransactionAccess aAccess = ETransactionAccess::backend_default) noexcept {
+            return TransactionScope{ *this, std::adopt_lock, active, aIsolation, aAccess };
          }
 
 

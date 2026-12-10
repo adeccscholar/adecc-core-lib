@@ -801,7 +801,18 @@ namespace adecc::db::postgres {
          }
 
 
-      framework_result_ty BeginTransaction() {
+      /**
+      \brief Starts a PostgreSQL transaction with optional transaction characteristics.
+      \details Uses the existing pqxx::work and applies explicit options before any
+         application query. Default options leave the previous behavior unchanged.
+      \param aIsolation Requested isolation level.
+      \param aAccess Requested access mode.
+      \returns Success or a framework error; false when disconnected.
+      \note PostgreSQL treats READ UNCOMMITTED as READ COMMITTED.
+      */
+      framework_result_ty BeginTransaction(
+         ETransactionIsolation aIsolation = ETransactionIsolation::backend_default,
+         ETransactionAccess aAccess = ETransactionAccess::backend_default) {
          if (!Connected()) {
             return false;
             }
@@ -811,7 +822,35 @@ namespace adecc::db::postgres {
             }
 
          try {
-            upTransaction = std::make_unique<pqxx::work>(*upConnection);
+            std::string strModes;
+            switch(aIsolation) {
+               case ETransactionIsolation::backend_default: break;
+               case ETransactionIsolation::read_uncommitted: strModes = "ISOLATION LEVEL READ UNCOMMITTED"; break;
+               case ETransactionIsolation::read_committed: strModes = "ISOLATION LEVEL READ COMMITTED"; break;
+               case ETransactionIsolation::repeatable_read: strModes = "ISOLATION LEVEL REPEATABLE READ"; break;
+               case ETransactionIsolation::serializable: strModes = "ISOLATION LEVEL SERIALIZABLE"; break;
+               default: throw std::invalid_argument{"Invalid transaction isolation level"};
+               }
+
+            switch(aAccess) {
+               case ETransactionAccess::backend_default: break;
+               case ETransactionAccess::read_only:
+                  if(!strModes.empty()) strModes += ", ";
+                  strModes += "READ ONLY";
+                  break;
+               case ETransactionAccess::read_write:
+                  if(!strModes.empty()) strModes += ", ";
+                  strModes += "READ WRITE";
+                  break;
+               default: throw std::invalid_argument{"Invalid transaction access mode"};
+               }
+
+            auto aTransaction = std::make_unique<pqxx::work>(*upConnection);
+            if(!strModes.empty()) {
+               (void)aTransaction->exec("SET TRANSACTION " + strModes, pqxx::params{*upConnection});
+               }
+
+            upTransaction = std::move(aTransaction);
             return true;
             }
          catch (std::exception const& ex) {
@@ -928,6 +967,7 @@ namespace adecc::db::postgres {
 
 
    static_assert(adecc::db::framework_database_type<postgres_database>);
+   static_assert(adecc::db::has_transaction_options<postgres_database>);
    static_assert(adecc::db::framework_database_with_credentials<postgres_database, postgres_credentials>);
 
 

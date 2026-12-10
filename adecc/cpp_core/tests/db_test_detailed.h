@@ -950,6 +950,43 @@ namespace adecc::test {
                          database_dialect const aDialect = database_dialect::sql_server) {
       using database_ty = std::remove_cvref_t<db_ty>;
 
+      if constexpr(adecc::db::has_transaction_options<typename database_ty::base_type>) {
+         if(aDialect == database_dialect::postgresql) {
+            theTest.ExpectSuccess("PostgreSQL: explicit transaction options survive move and continuation", [&] {
+               using adecc::db::ETransactionIsolation;
+               using adecc::db::ETransactionAccess;
+
+               auto aScope = db.Transaction(ETransactionIsolation::repeatable_read,
+                                            ETransactionAccess::read_only);
+               auto aTransaction = std::move(aScope);
+
+               auto fnCheck = [&] {
+                  ExpectEqual(theTest, "transaction isolation is repeatable read",
+                     SelectSingleValue<std::string>(db, "SHOW transaction_isolation"),
+                     std::string{"repeatable read"});
+                  ExpectEqual(theTest, "transaction is read only",
+                     SelectSingleValue<std::string>(db, "SHOW transaction_read_only"),
+                     std::string{"on"});
+                  };
+
+               fnCheck();
+               aTransaction.CommitAndContinue();
+               fnCheck();
+               aTransaction.CommitAndClose();
+
+               auto aWrite = db.Transaction(ETransactionIsolation::read_committed,
+                                            ETransactionAccess::read_write);
+               ExpectEqual(theTest, "explicit write transaction isolation",
+                  SelectSingleValue<std::string>(db, "SHOW transaction_isolation"),
+                  std::string{"read committed"});
+               ExpectEqual(theTest, "explicit write transaction access",
+                  SelectSingleValue<std::string>(db, "SHOW transaction_read_only"),
+                  std::string{"off"});
+               aWrite.Rollback();
+               });
+            }
+         }
+
       if(aDialect == database_dialect::sqlite) {
          theTest.ExpectSuccess("SQLite CAST follows SQLite coercion rules for invalid integer text", [&] {
             auto const iValue = SelectSingleValue<int>(db,
