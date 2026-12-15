@@ -8,8 +8,8 @@
 \brief Statically checked structural projections of defined type lists.
 \details Independent of type_transformations.h. Each destination must be explicitly bound exactly once.
    Unreferenced source positions are ignored; source positions may be reused.
-\version 1.2
-\date 09.12.2026
+\version 1.3
+\date 16.12.2026
 \author Volker Hillmann (adecc Systemhaus GmbH)
 */
 
@@ -164,6 +164,71 @@ namespace adecc {
             }
          }
 
+      /** \brief Checks whether a compile-time selector can read a row.
+      \details Integral selectors address attributes; other selectors are invoked
+         on a const row.
+      \tparam Selector Attribute index or callable.
+      \tparam row_ty Row type.
+      \returns True for a valid non-void selector.
+      \throw Nothing.
+      */
+      template<auto Selector, typename row_ty>
+      consteval bool ValidSelector() {
+         if constexpr(std::integral<decltype(Selector)>) {
+            if constexpr(requires(row_ty const& aRow) {
+               std::tuple_size<std::remove_cvref_t<decltype(aRow.Data())>>::value;
+               }) {
+               using data_ty = std::remove_cvref_t<decltype(std::declval<row_ty const&>().Data())>;
+               if constexpr(Selector < 0 ||
+                            Selector >= std::tuple_size_v<data_ty>) {
+                  return false;
+                  }
+               else {
+                  return requires(row_ty const& aRow) {
+                     aRow.template Get<static_cast<std::size_t>(Selector)>();
+                     };
+                  }
+               }
+            else return false;
+            }
+         else if constexpr(std::invocable<decltype((Selector)), row_ty const&>) {
+            return !std::is_void_v<std::invoke_result_t<decltype((Selector)), row_ty const&>>;
+            }
+         else return false;
+         }
+
+      /** \brief Evaluates a statically selected row attribute or callable.
+      \details Preserves the result value category.
+      \tparam Selector Attribute index or callable.
+      \tparam row_ty Row type.
+      \param aRow Selected row.
+      \returns Selected or computed value.
+      \throw Exceptions propagated by the selector.
+      */
+      template<auto Selector, typename row_ty>
+         requires (ValidSelector<Selector, row_ty>())
+      constexpr decltype(auto) SelectValue(row_ty const& aRow) {
+         if constexpr(std::integral<decltype(Selector)>) {
+            return aRow.template Get<static_cast<std::size_t>(Selector)>();
+            }
+         else {
+            return std::invoke(Selector, aRow);
+            }
+         }
+
+      template<typename table_ty, typename key_ty>
+      concept searchable_value_table =
+         requires(table_ty const& theTable, key_ty const& theKey) {
+            typename table_ty::value_type;
+            { theTable.find(typename table_ty::value_type{theKey}) } ->
+               std::same_as<typename table_ty::const_iterator>;
+            { theTable.end() } -> std::same_as<typename table_ty::const_iterator>;
+            { theTable.find(typename table_ty::value_type{theKey}) == theTable.end() } ->
+               std::convertible_to<bool>;
+            requires std::same_as<decltype(*theTable.find(
+               typename table_ty::value_type{theKey})), typename table_ty::value_type const&>;
+            };
+
       template<typename map_ty, typename key_ty, typename to_ty>
       concept associative_mapping = requires(map_ty& theMap, key_ty const& theKey) {
          typename std::remove_cvref_t<map_ty>::key_type;
@@ -313,6 +378,43 @@ namespace adecc {
       constexpr projection_detail::Binding<projection_detail::Kind::mapping,
          To, mapping_ty, From> BindMapping(mapping_ty&& theMapping) {
          return {std::forward<mapping_ty>(theMapping)};
+         }
+
+      /** \brief Binds a compile-time selector to a value table.
+      \details Constructs a search row from the source key, finds the stored row
+         and evaluates the selector through the existing callable mapping.
+      \tparam From Source index.
+      \tparam To Destination index.
+      \tparam Selector Attribute index or callable.
+      \tparam table_ty Value table type.
+      \param theTable Referenced value table.
+      \returns Mapping binding.
+      \throw std::out_of_range If the key is absent during projection.
+      \throw ... Exceptions from key construction, lookup or selection.
+      \pre The table outlives the binding and its use.
+      \post The table is not modified by the lookup.
+      \note Temporary tables are not accepted.
+      */
+      template<std::size_t From, std::size_t To, auto Selector, typename table_ty>
+         requires requires {
+            typename table_ty::value_type;
+            requires (projection_detail::ValidSelector<Selector, typename table_ty::value_type>());
+            }
+      constexpr decltype(auto) BindMapping(table_ty& theTable) {
+         using row_ty = typename table_ty::value_type;
+         return BindMapping<From, To>(
+            [&theTable]<typename key_ty>(key_ty const& theKey)
+               -> decltype(auto)
+               requires projection_detail::searchable_value_table<table_ty, key_ty> {
+               auto const& aTable = std::as_const(theTable);
+               auto aIter = aTable.find(row_ty{theKey});
+               if(aIter == aTable.end()) {
+                  throw std::out_of_range(std::format(
+                     "Projection: key not found at source index {}, target index {}, key={}",
+                     From, To, projection_detail::FormatKey(theKey)));
+                  }
+               return projection_detail::SelectValue<Selector>(*aIter);
+               });
          }
 
       /** \brief Supplies a reusable value for a destination.
