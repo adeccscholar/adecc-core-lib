@@ -80,14 +80,14 @@ struct IOCntrl : public TFormGuard<form_ty, false> {
        
             auto const tStart = std::chrono::high_resolution_clock::now();
 
-            std::invoke(std::forward<func_ty>(aFn), std::forward<Args>(aArgs)...);
+			std::invoke(std::forward<func_ty>(aFn), std::forward<Args>(aArgs)...);
 
             auto const tEnd  = std::chrono::high_resolution_clock::now();
             auto const us    = std::chrono::duration_cast<std::chrono::microseconds>(tEnd - tStart).count();
             std::println(time_stream, "{:.3f} ms", us / 1000.0);
             }
          catch(Exception const& ex) {
-            std::println(std::cerr, "Delphi Fehler: {}", AnsiString(ex.Message).c_str());
+			std::println(std::cerr, "Delphi Fehler: {}", AnsiString(ex.Message).c_str());
             }
          catch(std::exception const& ex) {
             std::println(std::cerr, "C++ Fehler: {}", ex.what());

@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2021 - 2026 adecc Systemhaus GmbH
+﻿// SPDX-FileCopyrightText: 2021 - 2026 adecc Systemhaus GmbH
 // SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
 
 /**
@@ -39,8 +39,8 @@ license from adecc Systemhaus GmbH.
 
 #pragma once
 
-#include "type_traits_ext.h"
-#include "convert_core.h"
+#include <adecc\cpp_core\type_traits_ext.h>
+#include <adecc\cpp_core\convert_core.h>
 
 #include <tuple>
 #include <type_traits>
